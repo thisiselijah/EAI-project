@@ -89,8 +89,8 @@
 目前只能測環境和 Rockmate；Learn mode 要等訓練迴圈、AutoFormer 匯出和量測腳本寫好。結果記在這份 TODO（或貼回來整理）。
 
 - [ ] **0. 準備**
-  - [ ] 確認 Pi 4 的記憶體大小（2 / 4 / 8 GB）。
-  - [ ] 裝 64 位元 Raspberry Pi OS：`uname -m` 要是 `aarch64`。
+  - [x] 確認 Pi 4 的記憶體大小（2 / 4 / 8 GB）：**8 GB**（`free -h` 顯示 7.6 GiB，swap 2 GiB）。
+  - [x] 裝 64 位元 Raspberry Pi OS：`uname -m` 要是 `aarch64`。（Raspberry Pi OS Lite 2026-10-06，主機 `caat01`）
   - [ ] 散熱片和風扇裝好。
   - [ ] 在 Mac 上把分支 push 上去：`git push -u origin feature/training-on-pi`。
 - [ ] **1. 環境**
@@ -100,6 +100,8 @@
   - [ ] 套用 Rockmate CPU patch：`git -C rockmate apply ../patches/rockmate-cpu.patch`。這一步會產生 `rockmate/test/test_cpu.py`；沒套用的話，後面的測試檔不存在，Rockmate 也還是原本只支援 CUDA 的版本。
   - [ ] `uv sync --extra remat`
   - [ ] PyTorch 能跑：`uv run python -c "import torch; x=torch.randn(512,512); print(torch.__version__, (x@x).sum())"`。出現 `Illegal instruction` 就要換較舊的 torch（Pi 4 是 ARMv8.0）。
+    - **實測：** torch 2.15.0 在 Pi 4 上 `import torch` 就 Illegal instruction（結束代碼 132）；2.7.1 可以。`pyproject.toml` 已把 Linux aarch64 固定成 2.7.1（Mac / x86 不變）。2.7.1 和 2.15.0 之間的版本沒有測。
+    - [ ] 舊版 torch 下 Rockmate / rkgb 是否相容，看下一項的測試。
   - [ ] 從 Mac 傳權重：`scp weights/*.pth <pi>:~/EAI-project/weights/`
 - [ ] **2. Rockmate 正確性**：`uv run python -m pytest rockmate/test/test_cpu.py -s`
   - [ ] 5 項測試全過（梯度和 PyTorch 一致、峰值壓在預算內）。
@@ -138,7 +140,7 @@
 
 **已知風險與未決事項**
 - **Pi 4 的速度：** 比 Pi 5 慢約 2–3 倍。base paper Table 4 換算，Pi 4 完整微調 DeiT-S 約每秒 1 張；粗估 Learn mode 在 $\ell$ = 6 要約 2 分鐘，$\ell$ = 9 約 1 分鐘。1 分鐘的目標可能要靠較大的 $\ell$ 或較小的子網路才達得到，這也是 NAS 要解決的事。
-- **Pi 4 的記憶體大小：** 待確認。2 GB 版本和 base paper 相同；4 或 8 GB 版本要靠 cgroup 硬性限制。
+- **Pi 4 的記憶體大小：** 8 GB。base paper 的 Pi 4 是 2 GB，這裡靠 cgroup 硬性限制在 1 GB（量測時要關掉 swap）。
 - **成本模型的準確度：** block 加總會忽略 runtime 開銷和快取效應，所以最終候選一定要上 Pi 實測。
 - **代理準確率的可靠度：** 排名相關性太低的話，要加大代理的規模（更多 batch），或改用 ImageNet val 子集。
 - **Rockmate 的 CPU 版：** 已在 Mac 上驗證（見近期工作第 1 項），尚未在 Pi（aarch64）上跑過。
