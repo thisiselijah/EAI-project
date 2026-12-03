@@ -80,7 +80,7 @@
 | 3 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1 的流程、fitness = Acc / T；成本模型和代理準確率先做成可替換的介面，暫時用假資料 | 整個搜尋流程能先跑通 | 換上真的查找表 |
 | 4 | **記憶體公式**：從 genome 和 $\ell$ 算出權重、梯度、activation、buffer 的記憶體，在 Mac 上用 RSS 和 profiler 檢查結構是否正確 | 成本模型的記憶體部分 | 用 Pi 實測校正常數 |
 | 5 | **持續學習核心**：下載 CORe50（128×128 版），寫 NICv2-391 串流、reservoir buffer、SLDA、評估指標，在 Mac（MPS）上跑小規模的 latent replay | 代理準確率的基礎、baselines 的初步數字 | 無 |
-| 6 | **Pi 端量測腳本**：包好 `systemd-run`、量 peak RSS 和每批時間、記錄溫度和時脈，並產生 block 時間查找表（查找表部分已完成：`utils/block_lut.py`） | 腳本寫好，到 Pi 上直接跑 | 在 Pi 上執行 |
+| 6 | **Pi 端量測腳本**：包好 `systemd-run`、量 peak RSS 和每批時間、記錄溫度和時脈，並產生 block 時間查找表 | 腳本寫好，到 Pi 上直接跑 | 在 Pi 上執行 |
 
 第 1 項已完成；第 2 項是其他工作的基礎，也是 AutoFormer 能交給 Rockmate 的前提，接著做。
 
@@ -89,8 +89,8 @@
 目前只能測環境和 Rockmate；Learn mode 要等訓練迴圈、AutoFormer 匯出和量測腳本寫好。結果記在這份 TODO（或貼回來整理）。
 
 - [ ] **0. 準備**
-  - [x] 確認 Pi 4 的記憶體大小（2 / 4 / 8 GB）：**8 GB**（`free -h` 顯示 7.6 GiB，swap 2 GiB）。
-  - [x] 裝 64 位元 Raspberry Pi OS：`uname -m` 要是 `aarch64`。（Raspberry Pi OS Lite 2026-10-06，主機 `caat01`）
+  - [ ] 確認 Pi 4 的記憶體大小（2 / 4 / 8 GB）。
+  - [ ] 裝 64 位元 Raspberry Pi OS：`uname -m` 要是 `aarch64`。
   - [ ] 散熱片和風扇裝好。
   - [ ] 在 Mac 上把分支 push 上去：`git push -u origin feature/training-on-pi`。
 - [ ] **1. 環境**
@@ -100,8 +100,6 @@
   - [ ] 套用 Rockmate CPU patch：`git -C rockmate apply ../patches/rockmate-cpu.patch`。這一步會產生 `rockmate/test/test_cpu.py`；沒套用的話，後面的測試檔不存在，Rockmate 也還是原本只支援 CUDA 的版本。
   - [ ] `uv sync --extra remat`
   - [ ] PyTorch 能跑：`uv run python -c "import torch; x=torch.randn(512,512); print(torch.__version__, (x@x).sum())"`。出現 `Illegal instruction` 就要換較舊的 torch（Pi 4 是 ARMv8.0）。
-    - **實測：** torch 2.15.0 在 Pi 4 上 `import torch` 就 Illegal instruction（結束代碼 132）；2.7.1 可以。`pyproject.toml` 已把 Linux aarch64 固定成 2.7.1（Mac / x86 不變）。2.7.1 和 2.15.0 之間的版本沒有測。
-    - [ ] 舊版 torch 下 Rockmate / rkgb 是否相容，看下一項的測試。
   - [ ] 從 Mac 傳權重：`scp weights/*.pth <pi>:~/EAI-project/weights/`
 - [ ] **2. Rockmate 正確性**：`uv run python -m pytest rockmate/test/test_cpu.py -s`
   - [ ] 5 項測試全過（梯度和 PyTorch 一致、峰值壓在預算內）。
@@ -117,22 +115,15 @@
 - [ ] **5. AutoFormer-S 實測**：`uv run python -m utils.subnet_split -l 9 --batch 32`，再試 `-l 6`、`-l 11`。
   - [ ] 記下凍結層的推論時間、後段一次訓練步的時間。
   - [ ] 和 Mac 的數字比較，得到 Pi 4 的速度倍率，用來修正「Pi 4 的速度」那項風險的粗估。
-- [ ] **6. block 時間查找表**（成本模型的時間部分）：`utils/block_lut.py`
-  - [ ] 先驗證獨立 block 和 AutoFormer 逐值一致：`uv run python -m utils.block_lut --verify`（Mac 上 57 種全部誤差 0）。
-  - [ ] 試跑：`uv run python -m utils.block_lut --quick`。
-  - [ ] 正式量測（1 GB、關 swap）：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER $HOME/.local/bin/uv run python -m utils.block_lut`。
-  - [ ] 結果在 `output/block_lut/<主機>_<時間>.csv`（57 種 block 的 fwd / train / sgd 時間和 activation 峰值，加上 patch embedding 和分類頭），環境、溫度、降頻記在同名 `.json`。中斷後用 `--resume <csv>` 接續。
-  - [ ] 把 CSV 傳回 Mac：`scp caat01@caat01.local:~/EAI-project/output/block_lut/*.csv output/block_lut/`。
 
 **現有程式碼**
 - `utils/subnet_split.py`：載入 supernet-S（128×128）並切成 Frozen / Plastic，目前只寫死 AutoFormer-S。
-- `utils/block_lut.py`：量 tiny / small / base 搜尋空間裡 57 種 block（加上 patch embedding、分類頭）的前向、訓練、SGD 時間和 activation 峰值，輸出 CSV 給成本模型；量的是實體化後的獨立 block，`--verify` 檢查和 AutoFormer 逐值一致。
 - `utils/nas.py`：空殼，演化搜尋要寫在這裡。可參考 `Cream/AutoFormer/evolution.py`（原本的限制是參數量，要換成 Algorithm 1）。
 - 要新增的部分：
   - 持續學習核心：CORe50 NICv2-391 串流、reservoir buffer、SLDA、評估指標（final / avg acc、遺忘）。
   - Colab 實驗：latent replay 各變體和 baselines（naive fine-tune、SLDA、FSA + SLDA），以及 NAS 用的代理準確率。
   - 通用的子網路建構和匯出：吃任意 genome，三個 supernet 都支援，匯出成獨立 ViT。DeiT-S / -B 也用同樣的 Frozen / Plastic 切法。
-  - Pi 端量測腳本：單一設定（整個子網路）的 peak RSS 和每批時間。block 時間查找表已完成（`utils/block_lut.py`）。
+  - Pi 端量測腳本：單一設定的 peak RSS 和每批時間，加上 block 時間查找表。
   - 成本模型：記憶體公式、查找表、remat 倍率。
   - 代理準確率評估。
   - Pi 端的訓練迴圈：把 cached latent 換成即時的前向計算。
@@ -140,7 +131,7 @@
 
 **已知風險與未決事項**
 - **Pi 4 的速度：** 比 Pi 5 慢約 2–3 倍。base paper Table 4 換算，Pi 4 完整微調 DeiT-S 約每秒 1 張；粗估 Learn mode 在 $\ell$ = 6 要約 2 分鐘，$\ell$ = 9 約 1 分鐘。1 分鐘的目標可能要靠較大的 $\ell$ 或較小的子網路才達得到，這也是 NAS 要解決的事。
-- **Pi 4 的記憶體大小：** 8 GB。base paper 的 Pi 4 是 2 GB，這裡靠 cgroup 硬性限制在 1 GB（量測時要關掉 swap）。
+- **Pi 4 的記憶體大小：** 待確認。2 GB 版本和 base paper 相同；4 或 8 GB 版本要靠 cgroup 硬性限制。
 - **成本模型的準確度：** block 加總會忽略 runtime 開銷和快取效應，所以最終候選一定要上 Pi 實測。
 - **代理準確率的可靠度：** 排名相關性太低的話，要加大代理的規模（更多 batch），或改用 ImageNet val 子集。
 - **Rockmate 的 CPU 版：** 已在 Mac 上驗證（見近期工作第 1 項），尚未在 Pi（aarch64）上跑過。
