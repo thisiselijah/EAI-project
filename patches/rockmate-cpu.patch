@@ -354,7 +354,7 @@ index 3476733..59a6d06 100644
              )
              prep_op = op
 diff --git a/rockmate/src/rockmate/rockmate.py b/rockmate/src/rockmate/rockmate.py
-index 0574f55..0fdfda2 100644
+index 0574f55..256f7a8 100644
 --- a/rockmate/src/rockmate/rockmate.py
 +++ b/rockmate/src/rockmate/rockmate.py
 @@ -10,7 +10,8 @@ import warnings
@@ -521,8 +521,24 @@ index 0574f55..0fdfda2 100644
  
              #  *** EXECUTION PART ***
              # -> Autograd turns off itself before giving use the control.
+@@ -746,6 +775,15 @@ def define_autograd_Function(RkMod: Rockmate):
+                     )
+                     grads = (torch.ones(1),) + grad_inputs
+ 
++                    # Tensors freed with `.data = torch.empty(0)` keep their
++                    # grad_fn, whose saved tensors still hold activations
++                    # (~half of them for a 50% budget). Detach them once the
++                    # whole backward is done so that memory is released.
++                    ld = RkMod.compiler.storage.ld
++                    for k, v in ld.items():
++                        if isinstance(v, torch.Tensor) and v.grad_fn is not None:
++                            ld[k] = v.detach()
++
+                     return grads
+ 
+         # === END OF BACKWARD FUNCTION ===
 diff --git a/rockmate/src/rockmate/solvers/ilp/ilp_solver.py b/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
-index cc5f554..5be5243 100644
+index cc5f554..723a00b 100644
 --- a/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
 +++ b/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
 @@ -71,6 +71,17 @@ class HILP(Solver):
