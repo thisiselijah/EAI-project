@@ -1,0 +1,144 @@
+# 實驗報告：Raspberry Pi 4 上的記憶體與 remat 量測
+
+日期：2026-12-03　分支：`feature/training-on-pi`
+
+所有數字都在 Pi 上實測，以 Pi 為準。這份記錄 Pi 環境建置、Rockmate 在 CPU 上的問題、記憶體量測方法的修正，以及 Learn mode 在 1 GB 預算下的記憶體和 remat 效果。
+
+## 環境
+
+| 項目 | 設定 |
+|---|---|
+| 硬體 | Raspberry Pi 4（Cortex-A72，ARMv8.0），8 GB（`free` 顯示 7.6 GiB），4 核 |
+| 系統 | Raspberry Pi OS 64 位元（aarch64） |
+| Python / PyTorch | 3.11.18 / torch 2.7.1+cpu，4 threads |
+| remat | Rockmate / rkgb（`patches/rockmate-cpu.patch`），pulp 2.7.0 + 系統 CBC 2.10.12（`coinor-cbc`） |
+| 記憶體量測 | `utils.perf.peak_memory()`：背景執行緒取樣 glibc `mallinfo2()`（malloc 配置中的 bytes）；整個 process 的峰值看 `/proc/self/status` 的 `VmHWM` |
+
+## 1. PyTorch 版本：所有平台固定 2.7.1
+
+- torch 2.15.0+cu132（lock 檔原本給 Python 3.11 的版本）在 Pi 上連 512×512 的矩陣乘法都會 `Illegal instruction`。
+- torch 2.7.1 正常。
+- 改成所有平台都固定 `torch==2.7.1`（`613ada5`），讓其他機器上的結果能直接套到 Pi 上。
+
+## 2. Rockmate 的 ILP 求解器：改用系統 CBC
+
+- pulp 2.7.0 內建的 CBC 只有 x86-64 版，PureRockmate 在 Pi 上會 `Exec format error`。
+- patch 讓 Rockmate 改用系統的 CBC（`COIN_CMD`），找不到就報錯並提示 `sudo apt install coinor-cbc`（`613ada5`）。
+- ILP 有時間上限：87 次求解中有 6 次撞到 60 秒的上限。這時結果會跟 CBC 版本有關，所以各機器要用同一版 CBC。
+
+## 3. Rockmate CPU 測試（`rockmate/test/test_cpu.py`）
+
+| 測試 | torch 2.15.0 | 2.7.1，內建 CBC | 2.7.1，系統 CBC | 加上 detach 修正（§4.1） |
+|---|---|---|---|---|
+| `test_memory_tracker_cpu` | Illegal instruction | ✅ | ✅ | ✅ |
+| 梯度一致 `PureRotor-0.5` | — | ✅ 41.7 s | ✅ 41.5 s | ✅ 41.3 s |
+| 梯度一致 `PureRockmate-1.0` | — | ❌ CBC | ✅ 264.8 s | ✅ 297.8 s |
+| 梯度一致 `PureRockmate-0.5` | — | ❌ CBC | ✅ 268.4 s | ✅ 260.2 s |
+| `test_peak_memory_below_budget` | — | ❌ CBC | ❌ 201.3 MiB | ❌ 201.8 MiB |
+
+峰值測試的預算是 PyTorch 峰值的 50%（220.4 × 0.5 = 110.2 MiB）。這只是壓力測試，跟 Pi 的 1 GB 沒有關係。它用 profiler 量單一步的增量，這個量法不可靠（見 §5）。
+
+## 4. Rockmate 在 CPU 上的記憶體
+
+測試模型：`test_cpu.py` 的 4 個 block（dim 192），batch 64，預算 110.2 MiB。
+
+### 4.1 步與步之間留住 activation（已修正）
+
+| 步與步之間常駐（mallinfo2） | batch 32 | batch 64 |
+|---|---|---|
+| PyTorch | +0.5 MiB | +0.5 MiB |
+| Rotor（修正前） | +62.6 MiB | +117.4 MiB |
+| Rotor（修正後） | — | +7.6 MiB（梯度） |
+
+- 常駐量跟 batch 成正比，所以是 activation。`gc.collect()` 也釋放不了，所以不是循環引用。
+- 原因：Rockmate 用 `.data = torch.empty(0)` 釋放 activation，但 `storage.ld` 裡有 88 個張量資料已經清空、`grad_fn` 還在，圖裡的 saved tensors 仍持有資料。
+- 修正：backward 全部結束後，把 `storage.ld` 裡帶 `grad_fn` 的張量 detach（`8ab7be0`）。梯度測試照樣通過。
+
+### 4.2 單步峰值仍然沒降下來（未解決）
+
+| | 單步絕對峰值（mallinfo2） |
+|---|---|
+| PyTorch | 229.9 MiB |
+| Rotor | 208.5 MiB |
+| PureRockmate | 211.5 MiB |
+| Rockmate 模擬 | 103.8 MiB |
+
+Rockmate 在 CPU 上實際只省約 9%。原因可以用一個小實驗說明：在計算圖還在的時候，對張量做 `.data = torch.empty(0)`，看記憶體有沒有釋放（torch 2.7.1）：
+
+| op | autograd 存的是 | 清空輸入的 `.data` | 清空輸出的 `.data` |
+|---|---|---|---|
+| sin、gelu | 輸入 | ✅ 釋放 | ✅ 釋放 |
+| exp、softmax | **輸出** | ✅ | ❌ 不釋放 |
+| matmul，輸入是 view | **view** | ❌ 不釋放 | — |
+
+softmax 存的是輸出，attention 裡的 q/k/v 是 view，這兩種情況 `.data =` 都釋放不了。這是 autograd 本身的行為，不是 2.7.1 特有的。rkgb 應該有處理這些情況的機制，但在 CPU 上沒有生效。另外，rkgb 建構時用 profiler 量每個 op 的記憶體，再交給求解器排程（§5），排程本身可能也因此不準（未驗證）。
+
+## 5. 記憶體量測方法：profiler 改成 mallinfo2
+
+- `test_cpu.py` 和舊版 `perf.peak_memory()` 都用 PyTorch profiler（rkgb 的 `MemoryTrackerCPU`）量**單一步**：
+  - 會漏記開始量之前就配置的 block 的釋放。
+  - 也看不到步與步之間常駐的記憶體。
+  - 所以 Rockmate 的單步峰值被高估，常駐的 110 MiB 則完全沒被看到。
+- 從頭**連續 profile 整段訓練**時，結果跟 mallinfo2 一致：常駐 117.1 vs 117.4 MiB，峰值 206.2 vs 208.5 MiB。base paper 也是用 profiler 量整段訓練的 M_max（§2、式 1），所以 profiler 本身大致可信，問題在用法。
+- profiler 開著時呼叫 `gc.collect()`，數字會不一致。
+- `perf.py` 改用 mallinfo2 取樣，`measure_step()` 也加上 `held_bytes`，記錄步與步之間的常駐記憶體（`05fb5c5`）。只支援 Linux。
+- TODO 裡 Mac 上「Rockmate 實測 104 MiB」那個結果是用舊方法量的，應該重新檢驗。
+
+## 6. 測試模型：checkpoint 和 Rockmate 比較
+
+block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），batch 64，單步峰值以這一步開始前的記憶體為基準：
+
+| 做法 | 單步峰值 | 步與步之間常駐 | 每步時間 |
+|---|---|---|---|
+| 不做 remat | 222.6 MiB | 7.3 MiB | 2690 ms |
+| checkpoint 1/4 | 173.7 MiB | — | — |
+| checkpoint 2/4 | 124.8 MiB | — | — |
+| checkpoint 3/4、4/4 | 76.0 MiB | 20.3 MiB | 3105 ms（1.15 倍） |
+| Rotor | 200.9 MiB | 7.6 MiB | 3312 ms（1.23 倍） |
+
+在 Pi 上，checkpoint 能把峰值壓到 110.2 MiB 的預算內，Rockmate 不行。
+
+## 7. Learn mode 的記憶體（不做 remat）
+
+**設定**
+- 模型：AutoFormer-S 子網路照 Learn mode 切開，以獨立的 ViT 組成，用 `utils.perf.Block`，已驗證和 AutoFormer 逐值一致。
+  - Frozen：patch embedding 加第 1 到 ℓ 層，no_grad。
+  - Plastic：第 ℓ+1 到 13 層，加 norm、global pooling 和 50 類 head，用 SGD momentum 訓練。
+- 資料：batch 128，影像 128×128（65 個 token）。
+- replay buffer：1500 筆 FP32 latent（142.8 MiB），實際配置出來。
+- 每步預算：`step_budget(1 GiB)`，扣掉 runtime、可訓練參數 + 梯度 + momentum、凍結段權重、buffer。
+- 量測腳本是暫時的 `measure_learn.py`，沒有放進 repo。
+
+| ℓ | 可訓練參數 | 訓練步峰值 | 每步預算 | 結果 | 整個 process 最高 RSS | 每步時間 |
+|---|---|---|---|---|---|---|
+| 11 | 3.54M | 496.7 MiB | 555.4 MiB | 照公式放得下 | 1163.8 MiB | 8.7 s |
+| 9 | 7.30M | 964.8 MiB | 528.6 MiB | 超過 436 MiB | 1731.7 MiB | 18.9 s |
+| 6 | 12.54M | 1618.1 MiB | 488.6 MiB | 超過 1130 MiB | 2483.3 MiB | 34.4 s |
+
+- **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–213 MiB**，對應 TODO 的 Pi 測試第 4 項。
+- 凍結段前向（batch 128）的峰值約 139 MiB，三種 ℓ 都差不多。
+- **公式會低估實際用量。** ℓ = 11 照公式總共約 990 MiB，但實際最高 RSS 是 1164 MiB，多出約 170 MiB。這是 glibc malloc 釋放後沒還給系統的部分、各執行緒的 arena 等。在 1 GB 的 cgroup 下，ℓ = 11 很可能被 OOM，記憶體公式要校正這個常數項。
+- **時間只能當上限看。** 這輪量測時溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。
+
+## 8. Learn mode 加上 checkpoint（量測中斷，只完成部分）
+
+設定同 §7，把可訓練段的前 k 個 block 用 `torch.utils.checkpoint` 包起來。每組開跑前等溫度降到 55°C 以下，但量完時仍到 79–81°C。
+
+| ℓ | checkpoint | 訓練步峰值 | 每步預算 | 結果 | 整個 process 最高 RSS | 每步時間 |
+|---|---|---|---|---|---|---|
+| 9 | 0 / 4 | 964.8 MiB | 494.3 MiB | 超過 | 1754.3 MiB | 18.0 s |
+| 9 | 1 / 4 | 743.0 MiB | 494.3 MiB | 超過 | 1502.5 MiB | 19.7 s（1.09 倍） |
+
+- checkpoint 一個 block 省約 222 MiB，時間多約 9%。
+- 這次 runtime 量到 245.5 MiB（§7 是 211–213 MiB），每步預算因此從 528.6 降到 494.3 MiB。runtime 會浮動，公式要留餘裕。
+- 還沒量：ℓ = 9 的 k = 2–4，ℓ = 6 的 k = 0–7。
+
+## 9. 結論與後續
+
+- **策略改成移植 Rockmate，對齊 base paper。** 作者在 Pi 上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
+- **Rockmate 在 CPU 上還缺的：**
+  - rkgb 的 CPU op 記憶體量測：改用 mallinfo2。
+  - 讓 autograd 存的輸出和 view 也交給 Rockmate 管理（§4.2）。
+  - 用 mallinfo2 驗證實測峰值和模擬值一致。
+- **Pi 目前沒有風扇**，時間數據都只能算暫定；記憶體數據不受影響。
+- 待辦清單見 `TODO.md` 的「Rockmate CPU 移植」。
