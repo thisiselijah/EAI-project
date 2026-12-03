@@ -521,6 +521,28 @@ index 0574f55..0fdfda2 100644
  
              #  *** EXECUTION PART ***
              # -> Autograd turns off itself before giving use the control.
+diff --git a/rockmate/src/rockmate/solvers/ilp/ilp_solver.py b/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
+index cc5f554..5be5243 100644
+--- a/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
++++ b/rockmate/src/rockmate/solvers/ilp/ilp_solver.py
+@@ -71,6 +71,17 @@ class HILP(Solver):
+     def __init__(self, **kwargs):
+         super().__init__(**kwargs)
+         self.ilp_solver = self.config.ilp_solver
++        if self.ilp_solver == "PULP_CBC_CMD":
++            # Use the system CBC (apt: coinor-cbc) so every machine solves with
++            # the same CBC version as the Pi (2.10.12). The CBC bundled with
++            # pulp 2.7.0 is x86-64 only and cannot run on the Pi (aarch64);
++            # with a TimeLimit, results may depend on the CBC version.
++            if not pulp.COIN_CMD(msg=0).available():
++                raise RuntimeError(
++                    "System CBC not found: install it with "
++                    "`sudo apt install coinor-cbc`"
++                )
++            self.ilp_solver = "COIN_CMD"
+         try:
+             solver = pulp.get_solver(self.ilp_solver, msg=0)
+         except:
 diff --git a/rockmate/src/rockmate/solvers/twremat_utils.py b/rockmate/src/rockmate/solvers/twremat_utils.py
 index b65c295..5545883 100644
 --- a/rockmate/src/rockmate/solvers/twremat_utils.py
