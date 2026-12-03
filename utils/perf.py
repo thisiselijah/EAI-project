@@ -5,7 +5,7 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
 函式庫（給 remat.py、NAS 的成本模型和 Pi 端量測共用）：`from utils.perf import measure_step, step_budget`
 
   measure_step()   一次訓練步（forward + backward）的峰值記憶體和每步時間
-  peak_memory()    任意函式執行期間的淨增配置和峰值配置（PyTorch profiler 的記憶體事件）
+  peak_memory()    任意函式執行期間的淨增配置和峰值配置（glibc mallinfo2 取樣，只支援 Linux）
   resident_bytes() 訓練時常駐的模型記憶體：參數 + 梯度 + optimizer 狀態
   step_budget()    把總預算（例如 1 GB）換算成一次訓練步可用的預算
   measure_module() 單一模組的前向（no_grad）、訓練、SGD 時間和 activation 峰值（取中位數）
@@ -13,6 +13,8 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
 
 量測慣例：warm-up 之後梯度常駐（zero_grad(set_to_none=False)），
 所以峰值只包含 activation 和暫存空間。實際訓練迴圈也請照這個方式。
+記憶體不用 PyTorch profiler 量：在 Pi 上實測，它會漏記開始量之前就配置的 block 的釋放，
+還會自己留住張量，量 Rockmate 時誤差可達 100 MiB。
 
 ---------------------------------------------------------------------
 命令列：block 時間查找表（在 Pi 4 上量 AutoFormer 每種 block 的時間）
@@ -23,7 +25,7 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
       fwd_nograd_ms  凍結段：只做前向（no_grad），決定 Learn mode 算 latent 的時間
       train_ms       可訓練段：前向 + 反向，決定 T_train
       sgd_ms         這個 block 的參數做一次 SGD（momentum）更新
-      peak_act_mib   一次訓練步額外配置的峰值（activation + 暫存），需要 rkgb（uv sync --extra remat）
+      peak_act_mib   一次訓練步額外配置的峰值（activation + 暫存），只在 Linux 上量得到
   - 固定成本：patch embedding（前向）、norm + pooling + 分類頭（前向 + 反向），依 embed 維度量
 
 量測的是「實體化後的獨立 block」（一般 nn.Linear / nn.LayerNorm），也就是部署到 Pi 上的形狀，
@@ -48,7 +50,9 @@ pre-norm、每個 head 64 維、K / V 各一組 2D 相對位置編碼、GELU）�
 
 import argparse
 import csv
+import ctypes
 import datetime
+import gc
 import itertools
 import json
 import os
@@ -56,6 +60,7 @@ import platform
 import socket
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
@@ -110,25 +115,71 @@ def train_step(model, inputs: Sequence[torch.Tensor], loss_fn: Callable = defaul
     return loss
 
 
-def peak_memory(fn: Callable, *args):
-    """
-    回傳 (fn 的結果, 淨增配置 bytes, 峰值配置 bytes)。
+class _MallInfo2(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_size_t) for n in (
+        "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+        "fsmblks", "uordblks", "fordblks", "keepcost")]
 
-    用 PyTorch profiler 的記憶體事件精準量 CPU allocator 的配置量
-    （rkgb 的 MemoryTrackerCPU），只算 fn 執行期間新配置的部分。
-    """
-    from rkgb.lowlevel.measure import MemoryTrackerCPU
 
-    return MemoryTrackerCPU().measure(fn, *args)
+_mallinfo2 = None
+
+
+def malloc_bytes() -> int:
+    """
+    目前 malloc 配置中的 bytes（glibc mallinfo2：arena 裡使用中的 + mmap 的）。
+    PyTorch 的 CPU 張量都經過 malloc。只支援 Linux（glibc ≥ 2.33）。
+    """
+    global _mallinfo2
+    if _mallinfo2 is None:
+        try:
+            f = ctypes.CDLL("libc.so.6").mallinfo2
+        except (OSError, AttributeError) as e:
+            raise RuntimeError("記憶體量測只支援 Linux（需要 glibc ≥ 2.33 的 mallinfo2）") from e
+        f.restype = _MallInfo2
+        _mallinfo2 = f
+    m = _mallinfo2()
+    return m.uordblks + m.hblkhd
+
+
+def peak_memory(fn: Callable, *args, interval: float = 0.0002):
+    """
+    回傳 (fn 的結果, 淨增配置 bytes, 峰值配置 bytes)，都相對於 fn 開始前。
+
+    背景執行緒持續取樣 malloc_bytes()。PyTorch 的運算會釋放 GIL，所以運算進行中也取樣得到；
+    取樣間隔內的短暫尖峰可能漏掉，峰值算是下限。量的是整個 process 的配置。
+    """
+    start = malloc_bytes()
+    peak = start
+    stop = threading.Event()
+
+    def sample():
+        nonlocal peak
+        while not stop.is_set():
+            v = malloc_bytes()
+            if v > peak:
+                peak = v
+            time.sleep(interval)
+
+    t = threading.Thread(target=sample, daemon=True)
+    t.start()
+    try:
+        result = fn(*args)
+    finally:
+        stop.set()
+        t.join()
+    end = malloc_bytes()
+    return result, end - start, max(peak, end) - start
 
 
 @dataclass
 class StepStats:
-    peak_bytes: int  # 一次訓練步額外配置的峰值
+    peak_bytes: int  # 一次訓練步額外配置的峰值（相對於這一步開始前）
     step_ms: float  # 每步 wall-clock 時間（不含 warm-up）
+    held_bytes: int = 0  # warm-up 之後、步與步之間多佔的記憶體（梯度 + 模型留住的東西）
 
     def __str__(self):
-        return f"peak {self.peak_bytes / MiB:.1f} MiB, {self.step_ms:.1f} ms/step"
+        return (f"peak {self.peak_bytes / MiB:.1f} MiB, held {self.held_bytes / MiB:.1f} MiB, "
+                f"{self.step_ms:.1f} ms/step")
 
 
 def measure_step(
@@ -142,22 +193,28 @@ def measure_step(
     量一次訓練步的峰值記憶體和時間。
     warm-up 之後梯度已經配置好並常駐（zero_grad(set_to_none=False)），
     所以峰值只包含 activation 和暫存空間。
-    計時的迭代不開 profiler，避免 profiler 本身的開銷算進時間。
+    held_bytes 是 warm-up 前後的差：正常只有梯度；明顯更多代表模型在步與步之間留住了東西
+    （例如 Rockmate 修正前留住約一半的 activation）。實際佔用 = held + peak。
+    計時的迭代不取樣記憶體，避免取樣的開銷算進時間。
     """
 
     def run():
         train_step(model, inputs, loss_fn)
 
+    gc.collect()
+    before = malloc_bytes()
     for _ in range(warmup):
         run()
         model.zero_grad(set_to_none=False)
+    gc.collect()
+    held = malloc_bytes() - before
     _, _, peak = peak_memory(run)
     model.zero_grad(set_to_none=False)
     t0 = time.perf_counter()
     for _ in range(iters):
         run()
         model.zero_grad(set_to_none=False)
-    return StepStats(peak, (time.perf_counter() - t0) / iters * 1000)
+    return StepStats(peak, (time.perf_counter() - t0) / iters * 1000, held)
 
 
 # =====================================================================
@@ -348,11 +405,12 @@ def timed(fn, warmup, iters):
 
 
 def peak_act(fn):
-    """一次訓練步額外配置的峰值（MiB）；沒有 rkgb 就回傳空值"""
+    """一次訓練步額外配置的峰值（MiB）；不是 Linux 就回傳空值"""
     try:
-        _, _, peak = peak_memory(fn)
-    except ImportError:
+        malloc_bytes()
+    except RuntimeError:
         return ""
+    _, _, peak = peak_memory(fn)
     return round(peak / MiB, 2)
 
 
