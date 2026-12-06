@@ -79,7 +79,7 @@
 |---|---|---|---|
 | 1 | **Rockmate 移植到 CPU（進行中，最優先）**：現況與待辦見下方「Rockmate CPU 移植」 | 和論文一致的 remat，NAS 的 remat 倍率 | 每一步都在 Pi 上驗證 |
 | 2 | **通用的子網路建構和匯出**：吃任意 genome（三個 supernet 都支援），匯出成獨立的 ViT，並驗證匯出前後的輸出一致；DeiT-S / -B 也套用同樣的 Frozen / Plastic 切法 | 第 1、3、4、5 項和 Pi 端都會用到 | 無 |
-| 3 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1 的流程、fitness = Acc / T；成本模型和代理準確率先做成可替換的介面，暫時用假資料 | 整個搜尋流程能先跑通 | 換上真的查找表 |
+| 3 | **NAS 骨架**（`utils/nas.py`，✅ 骨架完成）：genome、交配和突變、Algorithm 1 的流程、fitness = Acc / T；成本模型和代理準確率先做成可替換的介面，暫時用假資料 | 整個搜尋流程能先跑通 | 換上真的查找表 |
 | 4 | **記憶體公式**：從 genome 和 $\ell$ 算出權重、梯度、activation、buffer 的記憶體，用 `perf.py` 的 mallinfo2 量測檢查結構是否正確（只支援 Linux） | 成本模型的記憶體部分 | 用 Pi 實測校正常數：runtime 約 211–245 MiB，glibc malloc 額外約 170 MiB（`REPORT.md` §7） |
 | 5 | **持續學習核心**：下載 CORe50（128×128 版），寫 NICv2-391 串流、reservoir buffer、SLDA、評估指標，在 Mac（MPS）上跑小規模的 latent replay | 代理準確率的基礎、baselines 的初步數字 | 無 |
 | 6 | **Pi 端量測腳本**：包好 `systemd-run`、量 peak RSS 和每批時間、記錄溫度和時脈，並產生 block 時間查找表 | 腳本寫好，到 Pi 上直接跑 | 在 Pi 上執行 |
@@ -135,7 +135,11 @@
 
 **現有程式碼**
 - `utils/subnet_split.py`：載入 supernet-S（128×128）並切成 Frozen / Plastic，目前只寫死 AutoFormer-S。
-- `utils/nas.py`：空殼，演化搜尋要寫在這裡。可參考 `Cream/AutoFormer/evolution.py`（原本的限制是參數量，要換成 Algorithm 1）。
+- `utils/nas.py`：演化搜尋骨架（分支 `feature/nas-search`）。genome、突變和交配（照 `Cream/AutoFormer/evolution.py`）、Algorithm 1、Pareto 前緣都寫好了，`--selftest` 會檢查參數量公式和搜尋流程。
+  - 成本模型和代理準確率是可替換的介面，目前用佔位版本：`AnalyticCost`（解析式，常數取自 `REPORT.md`，未校正；remat 用 checkpoint 近似）、`FakeAccuracy`（**假的**）。
+  - 待換成：block 時間查找表、校正過的記憶體公式、Rockmate 倍率、CORe50 代理準確率。
+  - 官方 AutoFormer-T 有幾層 mlp ratio 是 3.0，不在 tiny 的搜尋空間裡，只當初始族群，子代要完全符合搜尋空間。
+  - 待確認：T_limit 定義為「同一個 ℓ 下的 DeiT-S（12 層）」，但候選有 12–16 層，同一個 ℓ 的可訓練層數不同（例如 ℓ=11 時 DeiT-S 只剩 1 層），對較深的候選不公平。
 - 要新增的部分：
   - 持續學習核心：CORe50 NICv2-391 串流、reservoir buffer、SLDA、評估指標（final / avg acc、遺忘）。
   - Colab 實驗：latent replay 各變體和 baselines（naive fine-tune、SLDA、FSA + SLDA），以及 NAS 用的代理準確率。
