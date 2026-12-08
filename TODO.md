@@ -94,7 +94,7 @@
 | 1 | **Rockmate 移植到 CPU**：現況與待辦見下方「Rockmate CPU 移植」 | Mac + Pi | ⏸ 暫緩（2026-12-08 決定先用 checkpoint；原負責人 teenSpirit） |
 | 2 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T、Pareto 前緣；成本模型和代理準確率是可替換的介面 | Mac | ✅ 完成，時間限制已改成 $T_{learn}$ ≤ 60 s；目前用佔位的 `AnalyticCost` 和**假的** `FakeAccuracy` |
 | 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
-| 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | 程式完成（`utils/feature_check.py`，合成資料自我測試通過）；等 CORe50 影像下載完就跑 |
+| 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | ✅ 完成（2026-12-08），結果見下方「特徵品質檢查結果」 |
 | 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
 | 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | 等第 3、4 項 |
 | 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | 等第 5、6 項 |
@@ -104,6 +104,26 @@
 | 11 | **remat 倍率**：在 Pi 上量 checkpoint k 個 block（k = 0…L−ℓ）的時間倍率和峰值，接進成本模型。程式已有：`SubnetViT.set_checkpoint(k)`、`utils.remat` | Pi | 可以隨時做（先裝風扇）；不用等第 1 項 |
 
 建議順序：第 3 → 4 項先做（結果會影響後面的設計）；同時進行第 5 項（Mac）和裝風扇（Pi）；接著第 6 → 7 → 8 項；第 9–11 項穿插在等待時做。M1 結束時，第 7–11 項要全部換掉佔位版本，NAS 才能正式跑。
+
+**特徵品質檢查結果（第 4 項，2026-12-08，`output/feature_check/20261208-161634.json`）**
+
+凍結的官方子網路（ImageNet 權重，完全不訓練），取第 ℓ 層 patch token 平均，只訓練線性分類器。下表是 128 輸入的 LDA（SLDA 的封閉解）/ logistic regression 準確率：
+
+| 模型 | 設定 | ℓ=6 | ℓ=9 | ℓ=11 | 最後一層 |
+|---|---|---|---|---|---|
+| AutoFormer-T | batch0（10 物件） | 34 / 40 | 56 / 51 | 76 / 82 | 84 / 87 |
+| AutoFormer-T | all50（50 物件） | 33 / 30 | 61 / 54 | 73 / 71 | 74 / 74 |
+| AutoFormer-S | batch0 | 44 / 44 | 60 / 58 | 84 / 86 | 82 / 88 |
+| AutoFormer-S | all50 | 45 / 37 | 71 / 66 | 79 / 78 | 78 / 77 |
+| AutoFormer-B | batch0 | 39 / 41 | 53 / 55 | 70 / 82 | 74 / 87 |
+| AutoFormer-B | all50 | 47 / 39 | 65 / 61 | 79 / 75 | 78 / 77 |
+
+- batch0：第 0 批訓練（2999 張），在精簡測試集裡這 10 個物件的 450 張上測（樣本少，約 ±2 個百分點的雜訊）。all50：全部訓練資料每 20 張取 1 張（5995 張），在精簡測試集 2249 張上測。
+- 結論：
+  - **128×128 可行**：比放大到 224 低約 3–9 個百分點（all50 最後一層：T −4.9、S −6.5、B −8.6）。224 的 token 數是 3 倍（197 對 65），在 Pi 上不划算，維持 128。
+  - **ℓ = 11 的凍結 latent 已經接近最後一層**（all50 約 73–79%），「第 0 批不訓練凍結層」在 ℓ = 11 幾乎沒有損失。ℓ = 9 的 latent 線性可分程度低 8–13 個百分點，ℓ = 6 只有 30–50%，要靠後段的可訓練層補，實際效果要看第 6、7 項真的訓練後段的結果。
+  - **128 下 B 沒有比 S 好**（all50 最後一層都約 78%），T 只低約 4 個百分點、參數只有 1/4。對 Pi 來說小模型比較划算，NAS 應該會偏向 T / S。
+  - **要贏的基準**：凍結最後一層 + SLDA 在 all50 約 74–78%（128）。latent replay 至少要明顯高於這個數字，才證明訓練後段有用（對應 M2 的「比 SLDA 的差距 > 2σ」）。
 
 **remat：Rockmate 對 checkpoint（2026-12-08 決定：先用 checkpoint，Rockmate 後面再說）**
 
@@ -219,7 +239,7 @@
   - 只支援不做 offload 的 solver（`PureRockmate`、`PureCheckmate`、`Hiremate`）；`Offmate` 在 CPU 上沒有意義，會直接報錯。
   - 求解時間（Mac，2 個 DeiT-S block、batch 64）：`PureRotor` 約 20 秒、`PureRockmate`（ILP）約 4 分鐘，Pi 4 會更久。`utils/remat.py` 預設用 `PureRotor`。（暫緩）之後若恢復，只對最終模型跑 Rockmate；必要時用 `save_sched_to_local` 把排程存起來重複使用。
 - **AutoFormer 不能直接交給 Rockmate（已確認）：** super 模組在 `set_sample_config` 時把切好的權重存成一般屬性，`torch.export` 把它們當成常數抽出去，梯度也不會流回參數。必須先匯出成獨立的 ViT（近期工作第 2 項）。
-- **AutoFormer 在 128×128 的準確率：** 官方數字是 224 輸入，位置編碼內插後會掉多少未知，要先抽 ImageNet val 的一部分驗證。
+- **AutoFormer 在 128×128 的準確率：** 官方數字是 224 輸入。CORe50 上的特徵品質檢查（2026-12-08）顯示 128 比 224 平均低約 5 個百分點（all50，最後一層），可以接受，不另外驗 ImageNet val。
 - **supernet 的搜尋範圍：** 官方 supernet 的範圍比 base paper 窄（論文 Table 3 是自己擴大範圍、訓練 700 epochs），取捨曲線會比較短，用三個 supernet 合併補救。
 - **和 base paper 的數字無法直接比：** 論文的 Pi 實驗（Table 4、5）用的是 FLORA DeiT-S 和 CIFAR-100 / CUB-200。所有對照組都要在同一台 Pi、同一套設定下自己重跑。
 - **記憶體數字：** 解析式估算會低估。Pi 上 runtime 約 211–245 MiB（會浮動），glibc malloc 釋放後不還給系統的部分約 170 MiB；照公式剛好放得下的 $\ell$ = 11，在 1 GB 的 cgroup 下很可能被 OOM。公式要用實測校正，並留餘裕。
