@@ -92,12 +92,12 @@
 | 順序 | 工作 | 在哪做 | 狀態 / 前置條件 |
 |---|---|---|---|
 | 1 | **Rockmate 移植到 CPU**：現況與待辦見下方「Rockmate CPU 移植」 | Mac + Pi | ⏸ 暫緩（2026-12-08 決定先用 checkpoint；原負責人 teenSpirit） |
-| 2 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T、Pareto 前緣；成本模型和代理準確率是可替換的介面 | Mac | ✅ 完成，時間限制已改成 $T_{learn}$ ≤ 60 s；目前用佔位的 `AnalyticCost` 和**假的** `FakeAccuracy` |
+| 2 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T、Pareto 前緣；成本模型和代理準確率是可替換的介面 | Mac | ✅ 完成，時間限制已改成 $T_{learn}$ ≤ 60 s；成本模型仍是佔位的 `AnalyticCost`；準確率預設改用第 7 項的 CORe50 代理（`--accuracy fake` 保留假的，只測流程） |
 | 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
 | 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | ✅ 完成（2026-12-08），結果見下方「特徵品質檢查結果」 |
 | 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
-| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；第一輪結果見下方「持續學習第一輪結果」。latent replay 只比 SLDA 高 0.8 個百分點，**還沒調參** |
-| 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | 等第 5、6 項 |
+| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；結果見下方「持續學習第一輪結果」。ℓ=6 的 replay 達 84.7%，比 SLDA（78.9%）高約 6 個百分點（1 個 seed） |
+| 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | ✅ `src/proxy.py`（`CORe50Proxy`），`utils.nas` 預設使用；設定與初步結果見下方「代理準確率」。Mac 上每個候選約 50–125 s |
 | 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | 等第 7 項 |
 | 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | 可以隨時做 |
 | 10 | **block 時間查找表**：`uv run python -m utils.perf`（程式已在 `perf.py`），接進成本模型取代 FLOPs 估計 | **Pi** | 先裝風扇 |
@@ -118,11 +118,39 @@
 - **問題：replay 只比 SLDA 高 0.8 個百分點，遺忘還比較多。** M2 要求「比 SLDA 的差距 > 2σ」，目前達不到。可能原因：
   - ℓ = 11 只剩 2 個可訓練 block，能學的不多（特徵品質檢查裡 ℓ = 11 的凍結特徵已經接近最後一層）。
   - 學習率等超參數還沒調（lr 0.01、第 0 批 4 epochs 都是先隨便選的）。
-- 下一步：
-  - 試 ℓ = 9、6（可訓練層較多）。
-  - 掃 lr（0.003 / 0.03）。
-  - 若仍贏不了，考慮 replay 加上 SLDA head，或 Pellegrini 原論文的設定（較低的 latent 層學習率、較多 replay）。
-  - 這也正是 NAS 要回答的問題：ℓ 和模型大小怎麼取捨。
+- 下一步見下方「ℓ 與學習率掃描」。
+
+**ℓ 與學習率掃描（2026-12-09，latent replay，其餘設定同上，結果在 `output/cl/sweep/`）**
+
+| ℓ | lr | final acc | avg acc | forgetting | Mac 總時間 |
+|---|---|---|---|---|---|
+| **6** | 0.01 | **84.7%** | 53.3% | 13.1 | 32 分 |
+| 9 | 0.01 | 82.8% | 52.4% | 14.3 | 25 分 |
+| 11 | 0.01 | 79.7% | 50.6% | 12.7 | 約 15 分 |
+| 11 | 0.003 | 78.0% | 49.8% | 16.0 | 11 分 |
+| 11 | 0.03 | 81.2% | 50.4% | 14.9 | 13 分 |
+
+- **切層越前面準確率越高**：ℓ 11 → 9 → 6 是 79.7 → 82.8 → 84.7%。ℓ = 6 比 SLDA 高約 6 個百分點，差距明顯；但只有 1 個 seed，要說「> 2σ」還要 3 個 seed。
+- 代價是時間：ℓ = 6 每步訓練 7 個 block，第 0 批 90 s、總時間是 ℓ = 11 的兩倍多（記憶體也更多），正是 NAS 要在 60 s／1 GB 限制下取捨的。
+- **lr 0.03 比 0.01 好**（ℓ = 11：81.2 對 79.7），0.003 太小。下一步在 ℓ = 6、9 也試 0.03，若一致就把預設 lr 改成 0.03（NAS 不搜 lr，固定一個好的值）。
+- 還沒做：3 個 seed、T / B 的完整結果（第 8 項驗證代理需要）。
+
+**代理準確率（第 7 項，2026-12-09，`src/proxy.py`）**
+
+- 設定（`ProxyConfig` 預設）：第 0 批降採樣 25%（750 張）、4 epochs；從整個串流**平均取 20 批**（每 19 批取 1，依原順序跑 Learn mode）；精簡測試集；1 個 seed。代理分數 = 第 5、10、15、20 次評估時「看過物件」準確率的平均。
+- 為什麼平均取樣：只跑前 20 批時 NICv2-391 只會出現 11 個物件（第 0 批就有 10 個），候選之間只差約 2 個百分點；平均取樣看到 24 個物件，差距拉大，也比較像完整實驗的遺忘情況。
+- 省時間：影像只讀一次；latent 依（supernet、embed、前 ℓ 層）快取成 FP16，前綴相同的候選從快取接著算（例如已有 ℓ=6，ℓ=9 只算第 7–9 層，相對誤差 3e-4）；評估只預測看過物件的測試影像；結果寫到 `output/proxy/results.jsonl` 跨次重用。
+- AutoFormer-S 初步結果（Mac MPS，每個候選的時間）：
+
+| ℓ | 前 20 批（連續） | 平均取 20 批（預設） | 完整 NICv2-391 final acc |
+|---|---|---|---|
+| 11 | 88.3%（59 s） | 56.6%（49 s） | 79.7% |
+| 9 | 88.9%（88 s） | 68.7%（77 s） | 82.8% |
+| 6 | 90.3%（181 s） | 67.8%（124 s） | 84.7% |
+
+- ℓ = 11 明顯最低，排名大致對；但 ℓ = 9 和 6 只差 0.9（完整實驗差 1.9），在 1 個 seed 的雜訊內，順序對調了。**要用第 8 項（約 10 個候選，含 T / B，Kendall τ）確認代理可信**，必要時再調批數或改用 2 個 seed。
+- 時間：Mac 上每個候選約 50–125 s（ℓ 越小越慢），NAS 若有 300 個可行候選約 6–10 小時；正式搜尋建議在 GPU（Colab / Nano5）跑，或先用 `--proxy-batches 10`。
+- 用法：`uv run python -m src.proxy --official S T B --cuts 6 9 11`；NAS：`uv run python -m utils.nas`（預設 `--accuracy core50`）。
 
 **特徵品質檢查結果（第 4 項，2026-12-08，`output/feature_check/20261208-161634.json`）**
 
@@ -227,6 +255,7 @@
 
 **現有程式碼**
 - `utils/subnet_split.py`：`split_subnet(genome)` 依 genome 從 tiny / small / base supernet 切出子網路，在 ℓ 切成兩個獨立的 nn.Module（`FrozenNet`、`PlasticNet`，各自擁有權重）；`save_split` 輸出 `full / frozen / plastic.pth` + `genome.json`；`--bench` 量測推論與訓練步時間。三個 supernet 驗證誤差皆為 0。
+- `src/proxy.py`：NAS 用的 CORe50 代理準確率（`CORe50Proxy`，AccuracyProxy 介面）；latent 依前綴快取、結果寫 JSONL 跨次重用；`--selftest` 檢查快取與可重現性。
 - `src/cl.py`：持續學習核心。`ReservoirBuffer`（1500 筆）、`LatentReplay`（Learn mode：60 張新 + 300 筆舊、batch 128、2 epochs、SGD momentum；replay=0 是 naive）、`SLDA`（逐類別 Welford 更新，結果和一次計算完全相同）、`run_stream`（第 0 批 → 逐批學習 → 定期評估；測試集 latent 只算一次）。指標：final / avg acc（全部 50 個物件）、看過物件的準確率、forgetting（只算看過之後的評估點）。
 - `utils/feature_check.py`：特徵品質檢查。凍結的官方子網路取第 ℓ 層 latent（patch token 平均），訓練 LDA（SLDA 封閉解）和 logistic regression；比較 128 對 224、ℓ = 6 / 9 / 11 / L；batch0（只看第 0 批）和 all50（降採樣全部訓練資料）兩種設定。
 - `autoformer_cl/export_subnet.py` + `vit_subnet.py`：任意 genome 匯出成獨立 ViT（`--official`、`--nas --rank`、`--genome`、`--config`、`--selftest`），輸出到 `output/subnets/`。

@@ -60,6 +60,16 @@ uv run python -m src.cl --official S --method slda          # baseline：SLDA / 
 
 結果存在 `output/cl/`。在 Pi 上改用 `--subnet output/subnets/<檔名>.pth`（不需要 supernet 權重）。
 
+### NAS 的代理準確率
+
+```bash
+uv run python -m src.proxy --selftest                  # 前 3 批，檢查 latent 快取和可重現性
+uv run python -m src.proxy --official S --cuts 6 9 11  # 縮小版 NICv2 的代理分數（每個約 1–2 分鐘）
+uv run python -m utils.nas                             # NAS 預設用這個代理；--accuracy fake 只測流程
+```
+
+結果快取在 `output/proxy/results.jsonl`，同設定的 genome 不會重算。
+
 ### 依 genome 切出子網路並在第 ℓ 層分段
 
 ```bash

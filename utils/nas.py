@@ -26,15 +26,17 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
   AnalyticCost   解析式估計記憶體和時間。常數取自 REPORT.md §6–8 的 Pi 實測，
                  但還沒用查找表和實測校正。remat 用 block 層級的 checkpoint（2026-12-08 決定，
                  Rockmate 暫緩），可訓練段前 k 個 block，和 SubnetViT.set_checkpoint(k) 同一個定義。
-  FakeAccuracy   **假的**準確率（參數量越多、可訓練層越多越高，加上固定的雜訊），
-                 只用來讓流程跑通，結果沒有意義。
+  準確率         預設用 src/proxy.py 的 CORe50Proxy（縮小版 NICv2：第 0 批 + 平均分布的 20 批、
+                 精簡測試集、1 個 seed，latent 依前綴快取）；--accuracy fake 改用 FakeAccuracy
+                 （**假的**，只測流程，--selftest 也用它）。
 之後要換成：block 時間查找表（perf.py 在 Pi 上量）、校正過的記憶體公式、
-Pi 上實測的 checkpoint 倍率（每個 k）、CORe50 短版代理準確率。
+Pi 上實測的 checkpoint 倍率（每個 k）；代理準確率的排名要用第 8 項（Kendall τ）驗證。
 
 用法（在 EAI-project 根目錄）：
   uv run python -m utils.nas --selftest            # 檢查參數量公式、官方設定、搜尋流程
-  uv run python -m utils.nas                       # 用佔位模型跑一次完整搜尋（20 代）
-  uv run python -m utils.nas --generations 3 --population 20 --seed 1
+  uv run python -m utils.nas                       # 完整搜尋（20 代），準確率用 CORe50 代理
+  uv run python -m utils.nas --accuracy fake --generations 3 --population 20   # 只測流程（幾秒）
+  uv run python -m utils.nas --generations 3 --population 10 --proxy-batches 10   # 小規模真的搜尋
 
 輸出：output/nas/<時間>.json（設定、每代統計、所有評估過的候選、top-k、Pareto 前緣）。
 genome 的 "config" 欄位和 autoformer_cl/export_subnet.py --config 的 JSON 格式相同。
@@ -617,7 +619,7 @@ def selftest():
 
 
 def main():
-    p = argparse.ArgumentParser(description="整合 remat 的演化 NAS（目前用佔位的成本模型和假的準確率）")
+    p = argparse.ArgumentParser(description="整合 remat 的演化 NAS（成本模型目前是佔位版本）")
     p.add_argument("--selftest", action="store_true", help="檢查參數量公式、官方設定和搜尋流程")
     p.add_argument("--generations", type=int, default=20)
     p.add_argument("--population", type=int, default=50)
@@ -632,6 +634,11 @@ def main():
     p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
+    p.add_argument("--accuracy", choices=["core50", "fake"], default="core50",
+                   help="core50 = src.proxy 的縮小版 NICv2 代理準確率（每個候選約 1–2 分鐘）；fake = 假的，只測流程")
+    p.add_argument("--proxy-batches", type=int, default=20, help="代理準確率跑幾批（平均分布在整個串流）")
+    p.add_argument("--device", default="auto", help="代理準確率的裝置")
+    p.add_argument("--proxy-results", default="output/proxy/results.jsonl", help="代理結果快取，跨次重用")
     a = p.parse_args()
 
     if a.selftest:
@@ -640,10 +647,20 @@ def main():
 
     budget = int(a.budget_mib * MiB)
     learn = LearnMode(batch=a.batch, limit_s=a.learn_limit)
-    ev = Evaluator(AnalyticCost(batch=a.batch), FakeAccuracy(), budget, learn)
+    if a.accuracy == "core50":
+        from src.cl import LearnConfig
+        from src.proxy import CORe50Proxy, ProxyConfig
+
+        pc = ProxyConfig(batches=a.proxy_batches, seed=a.seed)
+        lc = LearnConfig(batch=a.batch, init_epochs=pc.init_epochs, init_keep=pc.init_keep)
+        accuracy = CORe50Proxy(pc, lc, a.device, results_file=a.proxy_results or None)
+        print("⚠ 成本模型未校正；準確率是 CORe50 縮小版代理（排名還沒用第 8 項驗證）")
+    else:
+        accuracy = FakeAccuracy()
+        print("⚠ 成本模型未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
+    ev = Evaluator(AnalyticCost(batch=a.batch), accuracy, budget, learn)
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
-    print("⚠ 成本模型未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
     print(f"時間限制：學一個新物件 ≤ {learn.limit_s:.0f} s（{learn.new_images} 張新影格、每次 {learn.steps} 個訓練步）")
 
     search = Search(ev, cfg)
@@ -657,13 +674,18 @@ def main():
         print(f"  {i:>2}. Acc/T {e.fitness:.4f}  acc {e.acc:.3f}  T {e.train_s:.2f} s  T_learn {e.learn_s:.1f} s  "
               f"M {e.memory_bytes / MiB:.0f} MiB{rm}  {e.genome.key()}")
     print(f"Pareto 前緣：{len(front)} 個")
+    if hasattr(accuracy, "summary"):
+        print(accuracy.summary())
 
     os.makedirs(a.out_dir, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = os.path.join(a.out_dir, f"{stamp}.json")
     with open(path, "w") as f:
         json.dump({
-            "placeholder": {"cost": "AnalyticCost（未校正）", "accuracy": "FakeAccuracy（假的）"},
+            "placeholder": {"cost": "AnalyticCost（未校正）",
+                            "accuracy": "FakeAccuracy（假的）" if a.accuracy == "fake" else None},
+            "accuracy": a.accuracy,
+            "proxy": asdict(accuracy.cfg) if a.accuracy == "core50" else None,
             "args": vars(a),
             "budget_mib": a.budget_mib,
             "learn_mode": asdict(learn),
