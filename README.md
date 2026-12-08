@@ -50,11 +50,27 @@ cd ../..
 uv run python -m src.core50 --check   # 檢查檔案、列出 NICv2-391 的統計、試讀一批
 ```
 
-### 測試：切出子網路並在第 l 層分段
+### 持續學習（CORe50 NICv2）
 
 ```bash
-uv run python -m utils.subnet_split -l 9   # l = latent layer，可試 6 / 9 / 11
+uv run python -m src.cl --selftest                         # 合成資料，不需要 CORe50
+uv run python -m src.cl --official S --cut 11 --batches 50  # latent replay，前 50 批
+uv run python -m src.cl --official S --method slda          # baseline：SLDA / naive
 ```
+
+結果存在 `output/cl/`。在 Pi 上改用 `--subnet output/subnets/<檔名>.pth`（不需要 supernet 權重）。
+
+### 依 genome 切出子網路並在第 ℓ 層分段
+
+```bash
+uv run python -m utils.subnet_split                          # 官方 T / S / B（三個 supernet），ℓ=9
+uv run python -m utils.subnet_split --official S -l 6 9 11   # 同一個子網路切多個 ℓ
+uv run python -m utils.subnet_split --nas output/nas/<時間>.json --rank 0 1 2
+uv run python -m utils.subnet_split --official S -l 9 --bench --no-save   # 量測推論與訓練步時間
+```
+
+輸出 `output/subnets/<名稱>/`：`full.pth`（完整子網路）、`frozen.pth`（前段，影像 → latent）、`plastic.pth`（後段，latent → logits）、`genome.json`。
+讀回只需要 torch 和 `autoformer_cl/vit_subnet.py`：`load_part("frozen.pth")`，或 `utils.subnet_split.load_split(<資料夾>)`。
 
 ### 匯出子網路（給 Pi 用的獨立 ViT）
 
@@ -70,7 +86,7 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 
 | 路徑 | 內容 |
 |---|---|
-| `src/` | 在 Pi 上執行的主程式：CORe50 / NICv2 資料讀取（`core50`）、訓練（Learn mode）、辨識（Recognize mode）。用 `python -m src.<模組>` 執行 |
+| `src/` | 在 Pi 上執行的主程式：CORe50 / NICv2 資料讀取（`core50`）、持續學習核心（`cl`）、訓練（Learn mode）、辨識（Recognize mode）。用 `python -m src.<模組>` 執行 |
 | `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
 | `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（暫緩，remat 主線改用 checkpoint） |

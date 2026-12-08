@@ -200,3 +200,95 @@ def load_subnet(path, map_location="cpu"):
 
 def save_subnet(model, path, **extra):
     torch.save({"config": model.config, "state_dict": model.state_dict(), **extra}, path)
+
+
+# ── 在 ℓ 切開成兩個獨立模型（各自擁有權重，可以分別存檔、量化、部署）────────────
+
+
+class FrozenNet(nn.Module):
+    """前段：patch embedding + 第 1..ℓ 層，影像 → latent (B, 1+N, D)。只推論，適合做 INT8 量化。"""
+
+    kind = "frozen"
+
+    def __init__(self, config, cut):
+        super().__init__()
+        c = config
+        self.config, self.cut = dict(c), cut
+        n_patches = (c["img_size"] // c["patch_size"]) ** 2
+        D = c["embed_dim"]
+        self.patch_embed = nn.Conv2d(3, D, c["patch_size"], c["patch_size"])
+        self.cls_token = nn.Parameter(torch.zeros(1, 1, D))
+        self.pos_embed = nn.Parameter(torch.zeros(1, n_patches + 1, D))
+        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"])
+                                    for h, m in zip(c["num_heads"][:cut], c["mlp_ratio"][:cut]))
+
+    def forward(self, x):
+        x = self.patch_embed(x).flatten(2).transpose(1, 2)
+        x = torch.cat([self.cls_token.expand(x.shape[0], -1, -1), x], dim=1) + self.pos_embed
+        for blk in self.blocks:
+            x = blk(x)
+        return x
+
+
+class PlasticNet(nn.Module):
+    """後段：第 ℓ+1..L 層 + norm + head，latent → logits。在裝置上訓練，支援 block 級 checkpoint。"""
+
+    kind = "plastic"
+
+    def __init__(self, config, cut):
+        super().__init__()
+        c = config
+        self.config, self.cut = dict(c), cut
+        D = c["embed_dim"]
+        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"])
+                                    for h, m in zip(c["num_heads"][cut:], c["mlp_ratio"][cut:]))
+        self.norm = nn.LayerNorm(D)
+        self.head = nn.Linear(D, c["num_classes"])
+        self.ckpt_blocks = 0
+
+    def set_checkpoint(self, k):
+        assert k >= 0
+        self.ckpt_blocks = k
+        return self
+
+    def forward(self, z):
+        for j, blk in enumerate(self.blocks):
+            if j < self.ckpt_blocks and torch.is_grad_enabled():
+                z = checkpoint(blk, z, use_reentrant=False)
+            else:
+                z = blk(z)
+        z = self.norm(z)
+        return self.head(z[:, 1:].mean(dim=1))
+
+
+PARTS = {"frozen": FrozenNet, "plastic": PlasticNet}
+
+
+@torch.no_grad()
+def split_net(net: SubnetViT, cut):
+    """把 SubnetViT 在 ℓ=cut 切成 (FrozenNet, PlasticNet)，權重是複製的（不和 net 共用）"""
+    assert 0 < cut < net.depth, f"ℓ 要介於 1 和 {net.depth - 1}"
+    frozen, plastic = FrozenNet(net.config, cut), PlasticNet(net.config, cut)
+    sd = net.state_dict()
+    fsd = {k: sd[k] for k in ("patch_embed.weight", "patch_embed.bias", "cls_token", "pos_embed")}
+    psd = {f"norm.{k}": v for k, v in net.norm.state_dict().items()}
+    psd.update({f"head.{k}": v for k, v in net.head.state_dict().items()})
+    for i, blk in enumerate(net.blocks):
+        dst, j = (fsd, i) if i < cut else (psd, i - cut)
+        dst.update({f"blocks.{j}.{k}": v for k, v in blk.state_dict().items()})
+    frozen.load_state_dict({k: v.clone() for k, v in fsd.items()}, strict=True)
+    plastic.load_state_dict({k: v.clone() for k, v in psd.items()}, strict=True)
+    return frozen.to(net.head.weight.device), plastic.to(net.head.weight.device)
+
+
+def save_part(part, path, **extra):
+    torch.save({"kind": part.kind, "config": part.config, "cut": part.cut,
+                "state_dict": part.state_dict(), **extra}, path)
+
+
+def load_part(path, map_location="cpu"):
+    """載入 save_part 存的 frozen / plastic 檔"""
+    ckpt = torch.load(path, map_location=map_location)
+    part = PARTS[ckpt["kind"]](ckpt["config"], ckpt["cut"])
+    part.load_state_dict(ckpt["state_dict"], strict=True)
+    return part

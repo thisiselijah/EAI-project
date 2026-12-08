@@ -1,19 +1,32 @@
 """
-從 AutoFormer 官方 supernet（tiny / small / base）切出子網路（CLI 只示範 AutoFormer-S），並在第 l 層切成
-  Frozen  (patch embed + block 1..l，凍結、只推論，輸出 latent)
-  Plastic (block l+1..L + norm + 50 類 head，在裝置上訓練)
-給 latent replay 持續學習使用。
+依 genome 從 AutoFormer 官方 supernet（tiny / small / base）切出子網路，並在第 ℓ 層切成兩個獨立的 nn.Module：
+  FrozenNet  (patch embed + block 1..ℓ，凍結、只推論，輸出 latent)
+  PlasticNet (block ℓ+1..L + norm + 50 類 head，在裝置上訓練)
+給 latent replay 持續學習使用。兩段各自擁有權重，可以分別存成 .pth、量化、部署。
 
-用法（在 EAI-project 根目錄執行）：
-  python -m utils.subnet_split --ckpt weights/supernet-small.pth --img-size 128 --latent-layer 9
+Python：
+  from utils.nas import Genome, OFFICIAL
+  from utils.subnet_split import split_subnet, save_split, load_split
+  s = split_subnet(Genome(cut=9, **OFFICIAL["AutoFormer-S"]))     # s.net / s.frozen / s.plastic
+  save_split(s, "output/subnets")                                   # full.pth、frozen.pth、plastic.pth、genome.json
+  frozen, plastic, meta = load_split("output/subnets/<名稱>")        # 只需要 torch + autoformer_cl/vit_subnet.py
 
-需要：torch、numpy（AutoFormer 的模型檔只依賴這兩個）
+CLI（在 EAI-project 根目錄）：
+  uv run python -m utils.subnet_split                          # 官方 T / S / B（三個 supernet），ℓ=9
+  uv run python -m utils.subnet_split --official S -l 6 9 11   # 同一個子網路切多個 ℓ
+  uv run python -m utils.subnet_split --nas output/nas/<時間>.json --rank 0 1 2
+  uv run python -m utils.subnet_split --genome g.json          # Genome.to_dict() 格式（單一或清單）
+  uv run python -m utils.subnet_split --no-save                # 只驗證不寫檔
+
+輸出：output/subnets/<名稱>/{full,frozen,plastic}.pth + genome.json
+需要：torch、numpy（AutoFormer 的模型檔只依賴這兩個）、weights/supernet-<name>.pth
 """
 
 import argparse
+import json
 import os
 import sys
-import time
+from dataclasses import dataclass, field
 
 import torch
 import torch.nn as nn
@@ -115,106 +128,202 @@ def build_supernet(ckpt_path=None, img_size=128, num_classes=1000, supernet="sma
     return model
 
 
-class Frozen(nn.Module):
-    """patch embedding + block 1..l，輸出第 l 層的 latent：(B, 1+N, D)"""
-
-    def __init__(self, sup, l):
-        super().__init__()
-        self.sup, self.l = sup, l
-
-    @torch.no_grad()
-    def forward(self, x):
-        s = self.sup
-        d = s.sample_embed_dim[0]
-        x = s.patch_embed_super(x)
-        x = torch.cat([s.cls_token[..., :d].expand(x.shape[0], -1, -1), x], dim=1)
-        x = x + s.pos_embed[..., :d]
-        for blk in s.blocks[: self.l]:
-            x = blk(x)
-        return x
+# =====================================================================
+# 依 genome 從三個 supernet 切出子網路，在 ℓ 切成 Frozen / Plastic，輸出 nn.Module 與 .pth
+# =====================================================================
 
 
-class Plastic(nn.Module):
-    """block l+1..L + LayerNorm + global pooling + head"""
+@dataclass
+class Split:
+    """split_subnet 的結果：完整子網路 + 在 ℓ 切開的兩個獨立 nn.Module（權重各自擁有）"""
 
-    def __init__(self, sup, l):
-        super().__init__()
-        self.sup, self.l = sup, l
+    genome: "Genome"
+    net: nn.Module        # SubnetViT（完整，forward_frozen / forward_plastic 也可用）
+    frozen: nn.Module     # FrozenNet：影像 → latent
+    plastic: nn.Module    # PlasticNet：latent → logits
+    params: dict = field(default_factory=dict)
+    diff: dict = field(default_factory=dict)
+    files: dict = field(default_factory=dict)
 
-    def forward(self, z):
-        s = self.sup
-        for blk in s.blocks[self.l :]:  # 超過 layer_num 的 block 是 identity
-            z = blk(z)
-        z = s.norm(z)
-        z = z[:, 1:].mean(dim=1) if s.gp else z[:, 0]
-        return s.head(z)
+    @property
+    def name(self):
+        return self.files.get("name") or self.genome.key()
 
 
-def trainable_parameters(sup, l):
-    """只回傳後段（block l+1..L、norm、head）的參數，交給 optimizer"""
-    mods = list(sup.blocks[l:]) + [sup.norm, sup.head]
-    return [p for m in mods for p in m.parameters()]
+AUTOFORMER_CL = os.path.normpath(os.path.join(HERE, "..", "autoformer_cl"))
+
+
+def _vit():
+    # 和 export_subnet 用同一個模組名稱（vit_subnet），避免同一個檔案被 import 成兩個模組
+    if AUTOFORMER_CL not in sys.path:
+        sys.path.insert(0, AUTOFORMER_CL)
+    import vit_subnet
+    return vit_subnet
+
+
+def _export_mod():
+    # export_subnet 會 import 本模組的 build_supernet，所以延後到用的時候才 import，避免循環
+    _vit()
+    import export_subnet
+    return export_subnet
+
+
+def split_subnet(genome, img_size=128, num_classes=50, ckpt=None, sup=None, check=True):
+    """
+    依 genome（utils.nas.Genome：supernet / embed / mlp / heads / cut）切出子網路並在 ℓ 切開。
+    tiny / small / base 三個 supernet 都可以；給了 sup 就重用已載入的 supernet。
+    check=True 時驗證：子網路 = supernet 切片的輸出、frozen→plastic = 完整前向。
+    """
+    split_net = _vit().split_net
+    ex = _export_mod()
+    r = ex.export_genome(genome, img_size, num_classes, ckpt=ckpt, sup=sup, check=check)
+    net = r["net"].eval()
+    frozen, plastic = split_net(net, genome.cut)
+    frozen.eval(), plastic.eval()
+    s = Split(genome, net, frozen, plastic)
+    s.params = {"total": r["params"],
+                "frozen": sum(p.numel() for p in frozen.parameters()),
+                "plastic": sum(p.numel() for p in plastic.parameters())}
+    assert s.params["frozen"] + s.params["plastic"] == s.params["total"]
+    if check:
+        with torch.no_grad():
+            x = torch.randn(2, 3, img_size, img_size)
+            s.diff = {"supernet": r["diff"], "split": (plastic(frozen(x)) - net(x)).abs().max().item()}
+        assert s.diff["split"] < ex.TOL, f"切開後輸出不一致：{s.diff['split']:.2e}"
+    return s
+
+
+def save_split(s: Split, out_dir, name=None, source=None):
+    """
+    寫出：
+      <out_dir>/<name>/full.pth      完整子網路（vit_subnet.load_subnet）
+      <out_dir>/<name>/frozen.pth    前段（vit_subnet.load_part）
+      <out_dir>/<name>/plastic.pth   後段（vit_subnet.load_part）
+      <out_dir>/<name>/genome.json   genome、參數量、驗證誤差
+    """
+    save_part, save_subnet = _vit().save_part, _vit().save_subnet
+    g = s.genome
+    name = name or f"{g.supernet}_e{g.embed}_d{g.depth}_l{g.cut}_{s.net.config['img_size']}"
+    d = os.path.join(out_dir, name)
+    os.makedirs(d, exist_ok=True)
+    meta = dict(supernet=g.supernet, cut=g.cut, sample_config=g.config(), name=name,
+                source=source or os.path.basename(default_ckpt(g.supernet)))
+    files = {k: os.path.join(d, f"{k}.pth") for k in ("full", "frozen", "plastic")}
+    save_subnet(s.net, files["full"], **meta)
+    save_part(s.frozen, files["frozen"], **meta)
+    save_part(s.plastic, files["plastic"], **meta)
+    files["genome"] = os.path.join(d, "genome.json")
+    with open(files["genome"], "w") as f:
+        json.dump({**g.to_dict(), "name": name, "img_size": s.net.config["img_size"],
+                   "num_classes": s.net.config["num_classes"], "params": s.params, "diff": s.diff},
+                  f, indent=2, ensure_ascii=False)
+    s.files = {**files, "name": name, "dir": d}
+    return s.files
+
+
+def load_split(path, map_location="cpu"):
+    """讀回 save_split 的資料夾：回傳 (frozen, plastic, meta)"""
+    load_part = _vit().load_part
+    frozen = load_part(os.path.join(path, "frozen.pth"), map_location)
+    plastic = load_part(os.path.join(path, "plastic.pth"), map_location)
+    with open(os.path.join(path, "genome.json")) as f:
+        meta = json.load(f)
+    return frozen, plastic, meta
+
+
+def load_genomes(args):
+    """依 CLI 參數產生要切的 genome 清單：[(名稱, Genome)]"""
+    from utils.nas import OFFICIAL, Genome
+
+    ex = _export_mod()
+    cuts = args.cut or [9]
+    if args.genome:
+        with open(args.genome) as f:
+            d = json.load(f)
+        items = d if isinstance(d, list) else [d]
+        base = os.path.splitext(os.path.basename(args.genome))[0]
+        return [(f"{base}{i if len(items) > 1 else ''}", ex.genome_from_dict(x)) for i, x in enumerate(items)]
+    if args.nas:
+        with open(args.nas) as f:
+            top = json.load(f)["top"]
+        return [(f"nas_top{r}", ex.genome_from_dict(top[r])) for r in args.rank]
+    names = args.official or ["T", "S", "B"]
+    return [(f"AutoFormer-{n}_l{c}_{args.img_size}", Genome(cut=c, **OFFICIAL[f"AutoFormer-{n}"]))
+            for n in names for c in cuts]
+
+
+def bench(s: Split, batch, img_size, num_classes, repeat=3):
+    """前段推論時間、後段一次 SGD 訓練步的時間（取 repeat 次的中位數）、latent 大小"""
+    import copy
+    import statistics
+    import time
+
+    plastic = copy.deepcopy(s.plastic).train()  # 用副本訓練，不改動要存檔的權重
+
+    torch.set_num_threads(os.cpu_count() or 4)
+    x = torch.randn(batch, 3, img_size, img_size)
+    y = torch.randint(0, num_classes, (batch,))
+    t_f, t_p = [], []
+    with torch.no_grad():
+        for _ in range(repeat):
+            t0 = time.perf_counter(); z = s.frozen(x); t_f.append(time.perf_counter() - t0)
+    opt = torch.optim.SGD(plastic.parameters(), lr=0.01, momentum=0.9)
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        torch.nn.functional.cross_entropy(plastic(z), y).backward()
+        opt.step(); opt.zero_grad()
+        t_p.append(time.perf_counter() - t0)
+    kb = z[0].numel() * 4 / 1024
+    print(f"  前段推論 {1000 * statistics.median(t_f):.0f} ms / {batch} 張；後段一次訓練步 "
+          f"{1000 * statistics.median(t_p):.0f} ms；latent {tuple(z.shape[1:])}，每筆 {kb:.1f} KB（1500 筆 ≈ {1500 * kb / 1024:.1f} MB）")
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", default=None, help="預設：weights/supernet-small.pth")
+    ap = argparse.ArgumentParser(description="依 genome 從 AutoFormer supernet 切出子網路，輸出 frozen / plastic 的 .pth")
+    src = ap.add_mutually_exclusive_group()
+    src.add_argument("--official", nargs="+", choices=["T", "S", "B"],
+                     help="官方子網路（預設 T S B 三個，對應 tiny / small / base supernet）")
+    src.add_argument("--genome", help="Genome.to_dict() 格式的 JSON（單一或清單）")
+    src.add_argument("--nas", help="utils.nas 的輸出 JSON；配合 --rank")
+    ap.add_argument("--rank", type=int, nargs="+", default=[0], help="--nas 時取 top 的第幾名（可多個）")
+    ap.add_argument("--cut", "-l", type=int, nargs="+", help="--official 時的切層 ℓ（可多個，預設 9）")
     ap.add_argument("--img-size", type=int, default=128)
-    ap.add_argument("--latent-layer", "-l", type=int, default=9)
     ap.add_argument("--num-classes", type=int, default=50)
-    ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--seed", type=int, default=0, help="新的 50 類 head 的初始化種子")
+    ap.add_argument("--out-dir", default=os.path.join(HERE, "..", "output", "subnets"))
+    ap.add_argument("--no-save", action="store_true", help="只切開並驗證，不寫檔")
+    ap.add_argument("--bench", action="store_true", help="量測前段推論與後段一次訓練步的時間（Pi 實測用）")
+    ap.add_argument("--batch", type=int, default=32, help="--bench 的 batch 大小")
+    ap.add_argument("--latent-layer", type=int, help=argparse.SUPPRESS)  # 舊參數名，等同 --cut
     args = ap.parse_args()
+    if args.latent_layer and not args.cut:
+        args.cut = [args.latent_layer]
 
-    torch.set_num_threads(os.cpu_count() or 4)
-    sup = build_supernet(args.ckpt, args.img_size, args.num_classes)
-
-    # 注意：set_sample_config 會先切好權重的 view；
-    # 若之後要 .to(device)，請在 .to() 之後再呼叫一次 set_sample_config
-    cfg = AUTOFORMER_S
-    sup.set_sample_config(cfg)
-    n_params = sup.get_sampled_params_numel(cfg)
-    print(f"子網路參數量：{n_params / 1e6:.2f}M（含 {args.num_classes} 類 head）")
-
-    l = args.latent_layer
-    assert 0 < l < cfg["layer_num"], "latent layer 要介於 1 和 layer_num-1 之間"
-    frozen, plastic = Frozen(sup, l), Plastic(sup, l)
-
-    # 凍結前段：關掉梯度並切到 eval（關閉 dropout / drop path）
-    for m in [sup.patch_embed_super] + list(sup.blocks[:l]):
-        m.eval()
-        for p in m.parameters():
-            p.requires_grad_(False)
-    sup.pos_embed.requires_grad_(False)
-    sup.cls_token.requires_grad_(False)
-
-    x = torch.randn(args.batch, 3, args.img_size, args.img_size)
-    t0 = time.time()
-    z = frozen(x)
-    t1 = time.time()
-    print(
-        f"latent 形狀：{tuple(z.shape)}，前段推論 {1000 * (t1 - t0):.0f} ms / {args.batch} 張"
-    )
-    print(
-        f"每筆 latent 大小（FP32）：{z[0].numel() * 4 / 1024:.1f} KB；1500 筆 buffer ≈ {1500 * z[0].numel() * 4 / 2**20:.1f} MB"
-    )
-
-    params = trainable_parameters(sup, l)
-    print(
-        f"可訓練參數（含未取樣到的 supernet 部分）：{sum(p.numel() for p in params) / 1e6:.2f}M"
-    )
-    opt = torch.optim.SGD(params, lr=0.01, momentum=0.9)
-    y = torch.randint(0, args.num_classes, (args.batch,))
-    t0 = time.time()
-    # AutoFormer 在 set_sample_config 時才把權重切成 view；
-    # 每次訓練步前重新呼叫一次（很便宜），確保用到 optimizer 更新後的權重並重建計算圖
-    sup.set_sample_config(cfg)
-    loss = F.cross_entropy(plastic(z), y)
-    loss.backward()
-    opt.step()
-    opt.zero_grad()
-    print(
-        f"後段一次訓練步 {1000 * (time.time() - t0):.0f} ms，loss = {loss.item():.3f}"
-    )
+    load_part = _vit().load_part
+    out_dir = os.path.normpath(args.out_dir)
+    sups = {}
+    for name, g in load_genomes(args):
+        if g.supernet not in sups:  # 同一個 supernet 只載入一次
+            sups.clear()
+            torch.manual_seed(args.seed)  # 新的 50 類 head 在 build_supernet 裡初始化
+            sups[g.supernet] = build_supernet(None, args.img_size, args.num_classes, supernet=g.supernet)
+        s = split_subnet(g, args.img_size, args.num_classes, sup=sups[g.supernet])
+        p = s.params
+        print(f"{name}：{g.supernet} supernet，e{g.embed} d{g.depth} ℓ={g.cut}，"
+              f"frozen {p['frozen'] / 1e6:.2f}M + plastic {p['plastic'] / 1e6:.2f}M = {p['total'] / 1e6:.2f}M；"
+              f"誤差 supernet {s.diff['supernet']:.1e} / 切開 {s.diff['split']:.1e}")
+        if args.bench:
+            bench(s, args.batch, args.img_size, args.num_classes)
+        if args.no_save:
+            continue
+        files = save_split(s, out_dir, name=name)
+        # 重新載入確認
+        f2, p2 = load_part(files["frozen"]).eval(), load_part(files["plastic"]).eval()
+        x = torch.randn(2, 3, args.img_size, args.img_size)
+        with torch.no_grad():
+            assert torch.equal(p2(f2(x)), s.plastic(s.frozen(x)))
+        mb = {k: os.path.getsize(files[k]) / 2**20 for k in ("frozen", "plastic")}
+        print(f"  → {files['dir']}（frozen {mb['frozen']:.1f} MB、plastic {mb['plastic']:.1f} MB），重新載入檢查通過")
 
 
 if __name__ == "__main__":

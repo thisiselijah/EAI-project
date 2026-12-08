@@ -96,7 +96,7 @@
 | 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
 | 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | ✅ 完成（2026-12-08），結果見下方「特徵品質檢查結果」 |
 | 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
-| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | 等第 3、4 項 |
+| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；第一輪結果見下方「持續學習第一輪結果」。latent replay 只比 SLDA 高 0.8 個百分點，**還沒調參** |
 | 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | 等第 5、6 項 |
 | 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | 等第 7 項 |
 | 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | 可以隨時做 |
@@ -104,6 +104,25 @@
 | 11 | **remat 倍率**：在 Pi 上量 checkpoint k 個 block（k = 0…L−ℓ）的時間倍率和峰值，接進成本模型。程式已有：`SubnetViT.set_checkpoint(k)`、`utils.remat` | Pi | 可以隨時做（先裝風扇）；不用等第 1 項 |
 
 建議順序：第 3 → 4 項先做（結果會影響後面的設計）；同時進行第 5 項（Mac）和裝風扇（Pi）；接著第 6 → 7 → 8 項；第 9–11 項穿插在等待時做。M1 結束時，第 7–11 項要全部換掉佔位版本，NAS 才能正式跑。
+
+**持續學習第一輪結果（第 6 項，2026-12-08，AutoFormer-S、128×128、NICv2-391 run0、精簡測試集、1 個 seed、Mac MPS）**
+
+| 方法 | ℓ | final acc | avg acc | forgetting | 每批 Learn（Mac） | 結果檔 |
+|---|---|---|---|---|---|---|
+| latent replay（lr 0.01，buffer 1500） | 11 | 79.7% | 50.6% | 12.7 | 約 2 s | `output/cl/20261208-164234_replay.json` |
+| SLDA（整個網路凍結） | — | 78.9% | 50.1% | 4.5 | 約 0.3 s | `output/cl/20261208-165018_slda.json` |
+| naive fine-tune | 11 | 12.5% | 7.4% | 49.6 | 約 0.5 s | `output/cl/20261208-164736_naive.json` |
+
+- avg acc 是 14 個評估點（每 30 批一次）在全部 50 個物件上的平均，前面沒看過的物件一定錯，所以偏低；看過的物件準確率一直在 74–90%。
+- naive 幾乎全忘（看過的物件只剩約 10%），replay 確實有效。
+- **問題：replay 只比 SLDA 高 0.8 個百分點，遺忘還比較多。** M2 要求「比 SLDA 的差距 > 2σ」，目前達不到。可能原因：
+  - ℓ = 11 只剩 2 個可訓練 block，能學的不多（特徵品質檢查裡 ℓ = 11 的凍結特徵已經接近最後一層）。
+  - 學習率等超參數還沒調（lr 0.01、第 0 批 4 epochs 都是先隨便選的）。
+- 下一步：
+  - 試 ℓ = 9、6（可訓練層較多）。
+  - 掃 lr（0.003 / 0.03）。
+  - 若仍贏不了，考慮 replay 加上 SLDA head，或 Pellegrini 原論文的設定（較低的 latent 層學習率、較多 replay）。
+  - 這也正是 NAS 要回答的問題：ℓ 和模型大小怎麼取捨。
 
 **特徵品質檢查結果（第 4 項，2026-12-08，`output/feature_check/20261208-161634.json`）**
 
@@ -202,12 +221,13 @@
   - [ ] 跑的時候另開終端機記錄溫度和時脈：`watch -n 2 'vcgencmd measure_temp; vcgencmd measure_clock arm'`，有降頻要標記。
 - [x] **4. Python + PyTorch 本身的記憶體**（`perf.step_budget()` 的 `runtime_bytes`）：約 211–245 MiB，會浮動。
   `uv run python -c "import torch, psutil; print(psutil.Process().memory_info().rss/2**20, 'MiB')"`
-- [ ] **5. AutoFormer-S 實測**：`uv run python -m utils.subnet_split -l 9 --batch 32`，再試 `-l 6`、`-l 11`。
+- [ ] **5. AutoFormer-S 實測**：`uv run python -m utils.subnet_split --official S -l 9 --bench --no-save`，再試 `-l 6`、`-l 11`。
   - [ ] 記下凍結層的推論時間、後段一次訓練步的時間。
   - [ ] 和 Mac 的數字比較，得到 Pi 4 的速度倍率，用來修正「Pi 4 的速度」那項風險的粗估。
 
 **現有程式碼**
-- `utils/subnet_split.py`：載入 tiny / small / base supernet（128×128，`build_supernet(..., supernet=)`），切成 Frozen / Plastic；CLI 只示範 AutoFormer-S。
+- `utils/subnet_split.py`：`split_subnet(genome)` 依 genome 從 tiny / small / base supernet 切出子網路，在 ℓ 切成兩個獨立的 nn.Module（`FrozenNet`、`PlasticNet`，各自擁有權重）；`save_split` 輸出 `full / frozen / plastic.pth` + `genome.json`；`--bench` 量測推論與訓練步時間。三個 supernet 驗證誤差皆為 0。
+- `src/cl.py`：持續學習核心。`ReservoirBuffer`（1500 筆）、`LatentReplay`（Learn mode：60 張新 + 300 筆舊、batch 128、2 epochs、SGD momentum；replay=0 是 naive）、`SLDA`（逐類別 Welford 更新，結果和一次計算完全相同）、`run_stream`（第 0 批 → 逐批學習 → 定期評估；測試集 latent 只算一次）。指標：final / avg acc（全部 50 個物件）、看過物件的準確率、forgetting（只算看過之後的評估點）。
 - `utils/feature_check.py`：特徵品質檢查。凍結的官方子網路取第 ℓ 層 latent（patch token 平均），訓練 LDA（SLDA 封閉解）和 logistic regression；比較 128 對 224、ℓ = 6 / 9 / 11 / L；batch0（只看第 0 批）和 all50（降採樣全部訓練資料）兩種設定。
 - `autoformer_cl/export_subnet.py` + `vit_subnet.py`：任意 genome 匯出成獨立 ViT（`--official`、`--nas --rank`、`--genome`、`--config`、`--selftest`），輸出到 `output/subnets/`。
 - `utils/nas.py`：演化搜尋骨架（分支 `feature/nas-search`）。genome、突變和交配（照 `Cream/AutoFormer/evolution.py`）、Algorithm 1、Pareto 前緣都寫好了，`--selftest` 會檢查參數量公式和搜尋流程。
