@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 
+# 選用：Rockmate（暫緩；remat 主線用 torch.utils.checkpoint，不需要這組）
 remat = [
     "rockmate",
     "rkgb",

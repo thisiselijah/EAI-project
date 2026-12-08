@@ -24,11 +24,12 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 ---------------------------------------------------------------------
 目前是骨架：成本模型和代理準確率都可以替換，暫時用佔位版本。
   AnalyticCost   解析式估計記憶體和時間。常數取自 REPORT.md §6–8 的 Pi 實測，
-                 但還沒用查找表和實測校正，remat 用 checkpoint 近似（Rockmate 還不能用）。
+                 但還沒用查找表和實測校正。remat 用 block 層級的 checkpoint（2026-12-08 決定，
+                 Rockmate 暫緩），可訓練段前 k 個 block，和 SubnetViT.set_checkpoint(k) 同一個定義。
   FakeAccuracy   **假的**準確率（參數量越多、可訓練層越多越高，加上固定的雜訊），
                  只用來讓流程跑通，結果沒有意義。
 之後要換成：block 時間查找表（perf.py 在 Pi 上量）、校正過的記憶體公式、
-Rockmate 的 remat 倍率、CORe50 短版代理準確率。
+Pi 上實測的 checkpoint 倍率（每個 k）、CORe50 短版代理準確率。
 
 用法（在 EAI-project 根目錄）：
   uv run python -m utils.nas --selftest            # 檢查參數量公式、官方設定、搜尋流程

@@ -2,7 +2,7 @@
 獨立的 AutoFormer 子網路（只依賴 torch）。
 
 由 export_subnet.py 從 AutoFormer supernet 匯出：每一層都是尺寸固定的一般 nn.Linear / nn.LayerNorm，
-因此可以直接使用 torch.ao.quantization.quantize_dynamic（INT8）、Rockmate、torch.utils.checkpoint，
+因此可以直接使用 torch.ao.quantization.quantize_dynamic（INT8）、torch.utils.checkpoint（remat 主線）、Rockmate，
 也不需要 Cream 子模組或 set_sample_config。
 
 計算方式與 AutoFormer 相同（--gp --change_qk --relative_position）：
@@ -16,12 +16,17 @@
   model = load_subnet("subnet_autoformer_s_128.pth")
   z = model.forward_frozen(x, l)      # 第 1..l 層 → latent (B, 1+N, D)
   y = model.forward_plastic(z, l)     # 第 l+1..L 層 + norm + head → logits
+
+remat（checkpoint）：
+  model.set_checkpoint(k)             # 可訓練段（第 l+1 層起）的前 k 個 block 做 checkpoint；0 = 關閉
+  plastic = model.plastic(l)          # 只含第 l+1..L 層的 nn.Module（共用參數），可交給 utils.remat.apply_remat
 """
 import math
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 HEAD_DIM = 64
 
@@ -109,6 +114,7 @@ class SubnetViT(nn.Module):
         self.blocks = nn.ModuleList(Block(embed_dim, h, m, max_rel) for h, m in zip(num_heads, mlp_ratio))
         self.norm = nn.LayerNorm(embed_dim)
         self.head = nn.Linear(embed_dim, num_classes)
+        self.ckpt_blocks = 0  # 可訓練段前幾個 block 做 checkpoint（不存進權重檔）
 
     @property
     def depth(self):
@@ -127,14 +133,28 @@ class SubnetViT(nn.Module):
         return x
 
     def forward_plastic(self, z, l):
-        """latent → logits"""
-        for blk in self.blocks[l:]:
-            z = blk(z)
+        """latent → logits；訓練時可訓練段的前 ckpt_blocks 個 block 用 checkpoint（只存輸入，反向時重算）"""
+        for j, blk in enumerate(self.blocks[l:]):
+            if j < self.ckpt_blocks and torch.is_grad_enabled():
+                z = checkpoint(blk, z, use_reentrant=False)
+            else:
+                z = blk(z)
         z = self.norm(z)
         return self.head(z[:, 1:].mean(dim=1))
 
     def forward(self, x):
         return self.forward_plastic(self.forward_frozen(x, 0), 0)
+
+    # ── remat ───────────────────────────────────────
+    def set_checkpoint(self, k):
+        """可訓練段的前 k 個 block 做 checkpoint（k = 0 關閉）；和 utils.nas 的成本模型同一個定義"""
+        assert k >= 0
+        self.ckpt_blocks = k
+        return self
+
+    def plastic(self, l):
+        """第 l+1..L 層 + norm + head 組成的 nn.Module（和本模型共用參數）"""
+        return Plastic(self, l)
 
     # ── 給持續學習用的小工具 ─────────────────────────
     def frozen_modules(self, l):
@@ -153,6 +173,22 @@ class SubnetViT(nn.Module):
         self.cls_token.requires_grad_(False)
         self.pos_embed.requires_grad_(False)
         return [p for m in self.plastic_modules(l) for p in m.parameters()]
+
+
+class Plastic(nn.Module):
+    """SubnetViT 的可訓練段：有 .blocks 屬性，utils.remat 的 checkpoint 搜尋可以直接用"""
+
+    def __init__(self, net, l):
+        super().__init__()
+        self.l = l
+        self.blocks = nn.ModuleList(net.blocks[l:])
+        self.norm, self.head = net.norm, net.head
+
+    def forward(self, z):
+        for blk in self.blocks:
+            z = blk(z)
+        z = self.norm(z)
+        return self.head(z[:, 1:].mean(dim=1))
 
 
 def load_subnet(path, map_location="cpu"):

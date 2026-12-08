@@ -15,7 +15,7 @@ cd EAI-project
 
 ```bash
 uv sync                  # Create .venv and install dependencies
-uv sync --extra remat    # Install rockmate submodule（rematerialization，需要 C 編譯器）
+uv sync --extra remat    # 選用：Rockmate（暫緩；remat 主線用 torch.utils.checkpoint，不需要），要 C 編譯器
 uv run python -m utils.subnet_split -l 9
 ```
 
@@ -56,7 +56,7 @@ uv run python -m src.core50 --check   # 檢查檔案、列出 NICv2-391 的統�
 uv run python -m utils.subnet_split -l 9   # l = latent layer，可試 6 / 9 / 11
 ```
 
-### 匯出子網路（給 Pi 和 Rockmate 用的獨立 ViT）
+### 匯出子網路（給 Pi 用的獨立 ViT）
 
 ```bash
 uv run python autoformer_cl/export_subnet.py --selftest                 # 每個有權重的 supernet 隨機抽 genome 驗證
@@ -64,7 +64,7 @@ uv run python autoformer_cl/export_subnet.py --official AutoFormer-T --cut 9
 uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --rank 0   # NAS 的 top-1
 ```
 
-匯出檔在 `output/subnets/`，只依賴 torch 和 `autoformer_cl/vit_subnet.py`；會檢查和 supernet 的輸出一致、在 ℓ 切開結果不變、參數量和 `utils.nas` 的公式一致。
+匯出檔在 `output/subnets/`，只依賴 torch 和 `autoformer_cl/vit_subnet.py`。remat 用 `net.set_checkpoint(k)`（可訓練段前 k 個 block 做 checkpoint）；會檢查和 supernet 的輸出一致、在 ℓ 切開結果不變、參數量和 `utils.nas` 的公式一致。
 
 ## 專案結構
 
@@ -73,7 +73,7 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 | `src/` | 在 Pi 上執行的主程式：CORe50 / NICv2 資料讀取（`core50`）、訓練（Learn mode）、辨識（Recognize mode）。用 `python -m src.<模組>` 執行 |
 | `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
-| `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具 |
+| `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（暫緩，remat 主線改用 checkpoint） |
 | `FLORA/` | 子模組：FLORA 低秩 supernet（目前**未使用**，保留作參考） |
 | `flora_supernet_twcc/` | 在國網 Nano5 訓練 FLORA supernet 的腳本（目前**擱置**，改用 AutoFormer 官方權重） |
 

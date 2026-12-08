@@ -4,20 +4,24 @@ remat.py：在 CPU（Mac / Raspberry Pi）上依記憶體預算對訓練中的�
 對應 base paper Algorithm 1 第 9–13 行：候選子網路的訓練記憶體超過預算時，
 用 remat 壓進預算，再量 remat 之後的訓練時間。
 
-做法（apply_remat）：
+決定（2026-12-08）：remat 的主線用 block 層級的 torch.utils.checkpoint；Rockmate 暫緩，
+之後修好再拿來和 checkpoint 比較（見 TODO「remat：Rockmate 對 checkpoint」）。
+
+做法（apply_remat，預設 method="checkpoint"）：
   1. 先量原模型一次訓練步（forward + backward）的峰值記憶體，沒超過預算就不開 remat。
-  2. 超過就用 Rockmate（CPU 版，見 patches/rockmate-cpu.patch）求出 remat 排程。
-     solver="rotor"（預設）用 PureRotor 的動態規劃，求解快；
+  2. 超過就由前往後逐個 block 開 checkpoint（只存 block 的輸入，反向時重算），
+     直到峰值記憶體進入預算。和 utils.nas 成本模型的「前 k 個 block」是同一個定義。
+  3. 選用：method="rockmate" / "auto" 改用 Rockmate（CPU 版，見 patches/rockmate-cpu.patch，
+     要 uv sync --extra remat）。solver="rotor" 用 PureRotor 的動態規劃，求解快；
      solver="rockmate" 用 PureRockmate（ILP），慢很多（Mac 上 2 個 block 就要約 4 分鐘）。
-  3. Rockmate 失敗或找不到可行排程時，退回 torch.utils.checkpoint：
-     由前往後逐個 block 開 checkpoint，直到峰值記憶體進入預算。
+     目前在 CPU 上實測峰值只降約 9%（REPORT.md §4），所以不是預設。
 
 「預算」的定義：一次訓練步在「已常駐的記憶體」之外額外配置的峰值。
 已常駐的部分是權重、梯度、optimizer 狀態、replay buffer 和 Python/PyTorch 本身，
 不在這個預算裡。量測和預算換算在 perf.py（measure_step、step_budget）。
 
 注意：
-  - 模型必須是一般的 nn.Module。AutoFormer 的 super 模組會在 set_sample_config 時
+  - 模型必須是一般的 nn.Module，而且有 .blocks（SubnetViT 用 net.plastic(l)）。AutoFormer 的 super 模組會在 set_sample_config 時
     把切好的權重存成一般屬性，torch.export 會把它們當常數，梯度不會流回參數；
     要先把子網路匯出成獨立的 ViT 再交給 Rockmate。
   - 求解時間（Mac，2 個 DeiT-S block、batch 64）：PureRotor 約 20 秒，PureRockmate 約 4 分鐘；
@@ -50,7 +54,7 @@ from utils.perf import MiB, StepStats, default_loss, measure_step
 
 
 # =====================================================================
-# 備案：block 層級的 torch.utils.checkpoint
+# 主線：block 層級的 torch.utils.checkpoint
 # =====================================================================
 
 
@@ -156,7 +160,7 @@ def apply_remat(
     model: nn.Module,
     inputs: Sequence[torch.Tensor],
     budget: int,
-    method: str = "auto",
+    method: str = "checkpoint",
     solver: str = "rotor",
     loss_fn: Callable = default_loss,
     blocks_attr: Optional[str] = None,
@@ -167,9 +171,9 @@ def apply_remat(
     讓 model 的一次訓練步（在 inputs 上）壓進 budget bytes。
 
     method：
-      "auto"       沒超過預算就不做；超過先試 Rockmate，失敗再退回 checkpoint
+      "checkpoint" （預設）沒超過預算就不做；超過就用 block 層級的 torch.utils.checkpoint
+      "auto"       超過預算時先試 Rockmate，失敗再退回 checkpoint
       "rockmate"   只用 Rockmate
-      "checkpoint" 只用 block 層級的 torch.utils.checkpoint
       "none"       不做 remat，只量測
     solver："rotor"（PureRotor，預設，快）或 "rockmate"（PureRockmate，ILP，慢）。
     inputs 要和實際訓練時的形狀（尤其 batch size）相同，Rockmate 的排程是依這個形狀求的。
@@ -187,7 +191,7 @@ def apply_remat(
             m, name, budget, baseline, stats, stats.peak_bytes <= budget, **kw
         )
 
-    if method == "none" or (method == "auto" and baseline.peak_bytes <= budget):
+    if method == "none" or (method in ("auto", "checkpoint") and baseline.peak_bytes <= budget):
         return result(model, "none", baseline)
 
     notes = []
@@ -208,7 +212,7 @@ def apply_remat(
                 raise
             notes.append(f"Rockmate 失敗：{type(e).__name__}: {e}")
 
-    # 備案：由前往後逐個 block 開 checkpoint，直到進入預算
+    # 由前往後逐個 block 開 checkpoint，直到進入預算
     blocks = find_blocks(model, blocks_attr)
     stats = baseline
     k = 0
@@ -273,7 +277,7 @@ def main():
         "--budget-ratio", type=float, default=0.5, help="預算 = 原本峰值 × 這個比例"
     )
     ap.add_argument(
-        "--method", default="auto", choices=["auto", "rockmate", "checkpoint", "none"]
+        "--method", default="checkpoint", choices=["checkpoint", "auto", "rockmate", "none"]
     )
     ap.add_argument("--solver", default="rotor", choices=list(SOLVERS))
     ap.add_argument("--verbose", action="store_true", help="顯示 Rockmate 求解過程")
