@@ -1,14 +1,14 @@
-# 實驗報告：Raspberry Pi 4 上的記憶體與 remat 量測
+# 實驗報告：樹莓派 4 上的記憶體與 remat 量測
 
 日期：2026-12-03　分支：`feature/training-on-pi`
 
-所有數字都在 Pi 上實測，以 Pi 為準。這份記錄 Pi 環境建置、Rockmate 在 CPU 上的問題、記憶體量測方法的修正，以及 Learn mode 在 1 GB 預算下的記憶體和 remat 效果。
+所有數字都在樹莓派上實測，以樹莓派為準。這份記錄樹莓派環境建置、Rockmate 在 CPU 上的問題、記憶體量測方法的修正，以及 Learn mode 在 1 GB 預算下的記憶體和 remat 效果。
 
 ## 環境
 
 | 項目 | 設定 |
 |---|---|
-| 硬體 | Raspberry Pi 4（Cortex-A72，ARMv8.0），8 GB（`free` 顯示 7.6 GiB），4 核 |
+| 硬體 | 樹莓派 4（Cortex-A72，ARMv8.0），8 GB（`free` 顯示 7.6 GiB），4 核 |
 | 系統 | Raspberry Pi OS 64 位元（aarch64） |
 | Python / PyTorch | 3.11.18 / torch 2.7.1+cpu，4 threads |
 | remat | Rockmate / rkgb（`patches/rockmate-cpu.patch`），pulp 2.7.0 + 系統 CBC 2.10.12（`coinor-cbc`） |
@@ -16,13 +16,13 @@
 
 ## 1. PyTorch 版本：所有平台固定 2.7.1
 
-- torch 2.15.0+cu132（lock 檔原本給 Python 3.11 的版本）在 Pi 上連 512×512 的矩陣乘法都會 `Illegal instruction`。
+- torch 2.15.0+cu132（lock 檔原本給 Python 3.11 的版本）在樹莓派上連 512×512 的矩陣乘法都會 `Illegal instruction`。
 - torch 2.7.1 正常。
-- 改成所有平台都固定 `torch==2.7.1`（`613ada5`），讓其他機器上的結果能直接套到 Pi 上。
+- 改成所有平台都固定 `torch==2.7.1`（`613ada5`），讓其他機器上的結果能直接套到樹莓派上。
 
 ## 2. Rockmate 的 ILP 求解器：改用系統 CBC
 
-- pulp 2.7.0 內建的 CBC 只有 x86-64 版，PureRockmate 在 Pi 上會 `Exec format error`。
+- pulp 2.7.0 內建的 CBC 只有 x86-64 版，PureRockmate 在樹莓派上會 `Exec format error`。
 - patch 讓 Rockmate 改用系統的 CBC（`COIN_CMD`），找不到就報錯並提示 `sudo apt install coinor-cbc`（`613ada5`）。
 - ILP 有時間上限：87 次求解中有 6 次撞到 60 秒的上限。這時結果會跟 CBC 版本有關，所以各機器要用同一版 CBC。
 
@@ -38,7 +38,7 @@
 
 再加上 `del_base` 修正（§4.2）後，5 項全部通過（共 868.5 s）。
 
-峰值測試的預算是 PyTorch 峰值的 50%（220.4 × 0.5 = 110.2 MiB）。這只是壓力測試，跟 Pi 的 1 GB 沒有關係。它用 profiler 量單一步的增量，這個量法不可靠（見 §5）。
+峰值測試的預算是 PyTorch 峰值的 50%（220.4 × 0.5 = 110.2 MiB）。這只是壓力測試，跟樹莓派的 1 GB 沒有關係。它用 profiler 量單一步的增量，這個量法不可靠（見 §5）。
 
 ## 4. Rockmate 在 CPU 上的記憶體
 
@@ -146,7 +146,7 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 | 9 | 7.30M | 964.8 MiB | 528.6 MiB | 超過 436 MiB | 1731.7 MiB | 18.9 s |
 | 6 | 12.54M | 1618.1 MiB | 488.6 MiB | 超過 1130 MiB | 2483.3 MiB | 34.4 s |
 
-- **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–213 MiB**，對應 TODO 的 Pi 測試第 4 項。
+- **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–213 MiB**，對應 TODO 的樹莓派測試第 4 項。
 - 凍結段前向（batch 128）的峰值約 139 MiB，三種 ℓ 都差不多。
 - **公式會低估實際用量。** ℓ = 11 照公式總共約 990 MiB，但實際最高 RSS 是 1164 MiB，多出約 170 MiB。這是 glibc malloc 釋放後沒還給系統的部分、各執行緒的 arena 等。在 1 GB 的 cgroup 下，ℓ = 11 很可能被 OOM，記憶體公式要校正這個常數項。
 - **時間只能當上限看。** 這輪量測時溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。
@@ -166,11 +166,11 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 
 ## 9. 結論與後續
 
-- **策略改成移植 Rockmate，對齊 base paper。** 作者在 Pi 上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
+- **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
 - **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過。
 - **Rockmate 接下來要做的：**
-  - 在 Pi 上量修正後的時間倍率和求解時間。時間數據等裝了風扇再正式量。
+  - 在樹莓派上量修正後的時間倍率和求解時間。時間數據等裝了風扇再正式量。
   - 套到 Learn mode（AutoFormer-S，ℓ = 9、6），看能不能壓進 1 GB 的每步預算。
   - 原本推測要改 rkgb 的 CPU op 記憶體量測、讓 autograd 存的張量也交給 Rockmate 管理，目前看來不需要；大模型上如果模擬和實測又出現差距再處理。
-- **Pi 目前沒有風扇**，時間數據都只能算暫定；記憶體數據不受影響。
+- **樹莓派目前沒有風扇**，時間數據都只能算暫定；記憶體數據不受影響。
 - 待辦清單見 `TODO.md` 的「Rockmate CPU 移植」。

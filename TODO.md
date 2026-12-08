@@ -1,16 +1,15 @@
-# TODO：Raspberry Pi 4 上的持續物件學習
+# TODO：樹莓派 4 上的持續物件學習
 
 實驗數據和細節見 `REPORT.md`。
 
-## Pi 環境、Rockmate、成本模型
+## 樹莓派環境、Rockmate、成本模型
 
-**Pi 環境**
-- [x] Pi 4 8 GB，64 位元 OS（aarch64）
+**樹莓派環境**
+- [x] 樹莓派 4 8 GB，64 位元 OS（aarch64）
 - [ ] 裝風扇（目前沒有，量測時到 80°C 並降頻；裝好前時間數據都算暫定）
 - [x] memory cgroup
 - [x] build-essential、clone、套用 Rockmate patch、`uv sync --extra remat`
 - [x] PyTorch 能跑（所有平台固定 torch 2.7.1）
-- [x] 權重傳到 Pi：`weights/supernet-{tiny,small,base}.pth`
 - [x] 量 runtime（Python + torch）記憶體：約 211–245 MiB
 
 **Rockmate CPU 移植**（對齊 base paper；作者的 CPU 版已遺失）
@@ -26,24 +25,25 @@
 
 **子網路與成本模型**
 - [ ] 通用子網路建構和匯出：任意 genome（三個 supernet）→ 獨立 ViT，驗證輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法
+- [ ] 匯出的子網路權重和參考輸出傳到樹莓派
 - [ ] AutoFormer 在 128×128 的準確率（ImageNet val 子集）
-- [ ] 記憶體公式：權重、梯度、optimizer、activation、buffer，用 Pi 實測校正 runtime 和 malloc 額外用量（約 170 MiB）
-- [ ] block 時間查找表（Pi，裝風扇後）
+- [ ] 記憶體公式：權重、梯度、optimizer、activation、buffer，用樹莓派實測校正 runtime 和 malloc 額外用量（約 170 MiB）
+- [ ] block 時間查找表（樹莓派，裝風扇後）
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
-- [ ] Pi 端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
+- [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
 - [ ] 校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2]
 - [ ] 驗收：成本模型在沒用來校正的子網路上，記憶體和時間誤差 ≤ 15%
 
 ## NAS 和持續學習
 
-- [ ] NAS 骨架（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T
+- [ ] NAS 骨架（`src/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T
 - [ ] 持續學習核心：CORe50（128×128）、NICv2-391 串流、reservoir buffer（1500 筆）、SLDA、評估指標
 - [ ] baselines：naive fine-tune、完整 latent replay、SLDA、FSA + SLDA
 - [ ] 代理準確率，用約 10 個候選驗證排名相關性（Kendall τ）
 - [ ] 跑演化 NAS，產出 Pareto 前緣
-- [ ] 前幾名（約 5 個）在 Pi 上用 cgroup 實測，並在 Colab 跑 NICv2-391 的 3 個 seed
+- [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Colab 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉
-- [ ] Pi 端訓練迴圈：端到端跑通 latent replay + remat
+- [ ] 樹莓派端訓練迴圈：端到端跑通 latent replay + remat
 - [ ] 驗收：cgroup 1 GB 下跑得動、Learn mode 一次 ≤ 1 分鐘、Acc/T 優於固定 backbone 最佳者、比 SLDA 的差距 > 2σ
 
 ## Demo 和結果
