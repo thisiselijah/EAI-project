@@ -1,1 +1,0 @@
-path: <should be a path to google drive that stores our weights>
