@@ -23,14 +23,14 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 
 ---------------------------------------------------------------------
 目前是骨架：成本模型和代理準確率都可以替換，暫時用佔位版本。
-  AnalyticCost   解析式估計記憶體和時間。常數取自 REPORT.md §6–8 的 Pi 實測，
-                 但還沒用查找表和實測校正。remat 用 block 層級的 checkpoint（2026-12-08 決定，
+  AnalyticCost   記憶體用 utils.memory.MemoryModel（第 9 項：activation 係數在 Mac 上擬合、
+                 fragmentation 用 Pi 實測擬合，RSS 誤差約 +1–3%）；時間仍是 FLOPs 估計，還沒校正。remat 用 block 層級的 checkpoint（2026-12-08 決定，
                  Rockmate 暫緩），可訓練段前 k 個 block，和 SubnetViT.set_checkpoint(k) 同一個定義。
   準確率         預設用 src/proxy.py 的 CORe50Proxy（縮小版 NICv2：第 0 批 + 平均分布的 20 批、
                  精簡測試集、1 個 seed，latent 依前綴快取）；--accuracy fake 改用 FakeAccuracy
                  （**假的**，只測流程，--selftest 也用它）。
-之後要換成：block 時間查找表（perf.py 在 Pi 上量）、校正過的記憶體公式、
-Pi 上實測的 checkpoint 倍率（每個 k）；代理準確率的排名要用第 8 項（Kendall τ）驗證。
+之後要換成：block 時間查找表（perf.py 在 Pi 上量）、
+Pi 上實測的 checkpoint 倍率（每個 k）；記憶體公式要用 `utils.memory --calibrate` 在 Pi 上多量幾個子網路；代理準確率的排名要用第 8 項（Kendall τ）驗證。
 
 用法（在 EAI-project 根目錄）：
   uv run python -m utils.nas --selftest            # 檢查參數量公式、官方設定、搜尋流程
@@ -264,32 +264,30 @@ AccuracyProxy = Callable[[Genome], float]
 @dataclass
 class AnalyticCost:
     """
-    解析式成本模型（**未校正**）。
+    成本模型：記憶體用 utils.memory.MemoryModel（第 9 項），時間仍是解析式估計（**未校正**，等第 10–11 項）。
 
-    記憶體 = runtime + glibc 額外 + 凍結段權重 + 可訓練段（參數、梯度、momentum）
-             + replay buffer + 訓練步 activation 峰值
+    記憶體 = runtime + 凍結段權重 + 可訓練段（參數、梯度、momentum）+ replay buffer + Learn mode 資料
+             + 訓練步峰值（activation + backward 暫存）+ glibc fragmentation（a + b × 訓練步峰值）
+      activation 係數在 Mac 上量 63 種 block 擬合；fragmentation 用 REPORT.md §7–8 的 Pi 實測擬合。
+      和 Pi 實測比：整個 process 的 RSS 誤差 +1.3–3.1%（AutoFormer-S，ℓ = 11 / 9 / 6，k = 0 / 1）。
     時間   = 可訓練段 FLOPs（前向 ×3 ≈ 前向 + 反向）÷ 有效 GFLOPS；凍結段只算前向
     remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算
 
-    常數來自 REPORT.md（Pi 4、torch 2.7.1、沒風扇）：
-      runtime 211–245 MiB（§7–8，取高的）、glibc 額外約 170 MiB（§7）、
+    時間常數來自 REPORT.md（Pi 4、torch 2.7.1、沒風扇）：
       AutoFormer-S ℓ=11 每步 8.7 s（約 20 GFLOPS，§7）、checkpoint 全部 block 約 1.15 倍（§6）。
     """
 
     batch: int = 128
     buffer_size: int = 1500  # replay buffer 的 latent 筆數（FP32）
-    runtime_bytes: int = 245 * MiB
-    malloc_overhead_bytes: int = 170 * MiB
     gflops: float = 20.0
     recompute_overhead: float = 0.15  # checkpoint 全部可訓練 block 時多出的時間比例
+    memory: "object" = None  # utils.memory.MemoryModel；None = 用 batch / buffer_size 建預設的
 
-    # ---- 單一 block ----
-    def block_act_bytes(self, embed: int, mlp: float, heads: int) -> int:
-        """訓練時一個 block 存下來給 backward 用的 activation（FP32）"""
-        inner, hidden, n = heads * HEAD_DIM, int(embed * mlp), N_TOKENS
-        per_token = 4 * embed + 3 * inner + inner + 2 * hidden  # norm 輸入輸出、qkv、attn 輸出、fc1、gelu
-        attn_maps = 2 * heads * n * n  # softmax 前後
-        return 4 * self.batch * (n * per_token + attn_maps)
+    def __post_init__(self):
+        if self.memory is None:
+            from utils.memory import MemoryModel
+
+            self.memory = MemoryModel(batch=self.batch, buffer_size=self.buffer_size)
 
     def block_fwd_flops(self, embed: int, mlp: float, heads: int, batch: Optional[int] = None) -> float:
         inner, hidden, n = heads * HEAD_DIM, int(embed * mlp), N_TOKENS
@@ -307,20 +305,8 @@ class AnalyticCost:
 
     # ---- CostModel ----
     def _cost(self, g: Genome, n_ckpt: int) -> Cost:
+        breakdown = {k: int(v) for k, v in self.memory.breakdown(g, n_ckpt).items()}
         blocks = self._blocks(g)
-        acts = [self.block_act_bytes(g.embed, r, h) for r, h in blocks]
-        boundary = 4 * self.batch * N_TOKENS * g.embed  # checkpoint 只存 block 的輸入
-        act_peak = sum(acts[n_ckpt:]) + n_ckpt * boundary + (max(acts[:n_ckpt]) if n_ckpt else 0)
-
-        breakdown = {
-            "runtime": self.runtime_bytes,
-            "malloc_overhead": self.malloc_overhead_bytes,
-            "frozen_weights": 4 * frozen_params(g),
-            "plastic_resident": 3 * 4 * plastic_params(g),  # 參數、梯度、momentum
-            "buffer": 4 * self.buffer_size * N_TOKENS * g.embed,
-            "activation_peak": act_peak,
-        }
-
         flops = [self.block_fwd_flops(g.embed, r, h) for r, h in blocks]
         train = 3 * sum(flops) / (self.gflops * 1e9)
         if n_ckpt:
@@ -654,10 +640,10 @@ def main():
         pc = ProxyConfig(batches=a.proxy_batches, seed=a.seed)
         lc = LearnConfig(batch=a.batch, init_epochs=pc.init_epochs, init_keep=pc.init_keep)
         accuracy = CORe50Proxy(pc, lc, a.device, results_file=a.proxy_results or None)
-        print("⚠ 成本模型未校正；準確率是 CORe50 縮小版代理（排名還沒用第 8 項驗證）")
+        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（排名還沒用第 8 項驗證）")
     else:
         accuracy = FakeAccuracy()
-        print("⚠ 成本模型未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
+        print("⚠ 時間估計未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
     ev = Evaluator(AnalyticCost(batch=a.batch), accuracy, budget, learn)
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
@@ -682,7 +668,7 @@ def main():
     path = os.path.join(a.out_dir, f"{stamp}.json")
     with open(path, "w") as f:
         json.dump({
-            "placeholder": {"cost": "AnalyticCost（未校正）",
+            "placeholder": {"cost": "AnalyticCost（記憶體：utils.memory；時間未校正）",
                             "accuracy": "FakeAccuracy（假的）" if a.accuracy == "fake" else None},
             "accuracy": a.accuracy,
             "proxy": asdict(accuracy.cfg) if a.accuracy == "core50" else None,

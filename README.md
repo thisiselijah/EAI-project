@@ -70,6 +70,14 @@ uv run python -m utils.nas                             # NAS 預設用這個代�
 
 結果快取在 `output/proxy/results.jsonl`，同設定的 genome 不會重算。
 
+### 記憶體公式
+
+```bash
+uv run python -m utils.memory --pi-check     # 公式 vs REPORT.md 的 Pi 實測
+uv run python -m utils.memory --validate     # 隨機 genome 的訓練步峰值：公式 vs 實測（Mac 也能量）
+uv run python -m utils.memory --calibrate    # Pi：量整個 process 的峰值 RSS，之後用 --fit-pi 重新擬合
+```
+
 ### 依 genome 切出子網路並在第 ℓ 層分段
 
 ```bash
@@ -97,7 +105,7 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 | 路徑 | 內容 |
 |---|---|
 | `src/` | 在 Pi 上執行的主程式：CORe50 / NICv2 資料讀取（`core50`）、持續學習核心（`cl`）、訓練（Learn mode）、辨識（Recognize mode）。用 `python -m src.<模組>` 執行 |
-| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
+| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、記憶體公式（`memory`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
 | `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（暫緩，remat 主線改用 checkpoint） |
 | `FLORA/` | 子模組：FLORA 低秩 supernet（目前**未使用**，保留作參考） |

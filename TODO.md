@@ -99,7 +99,7 @@
 | 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；結果見下方「持續學習第一輪結果」。ℓ=6 的 replay 達 84.7%，比 SLDA（78.9%）高約 6 個百分點（1 個 seed） |
 | 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | ✅ `src/proxy.py`（`CORe50Proxy`），`utils.nas` 預設使用；設定與初步結果見下方「代理準確率」。Mac 上每個候選約 50–125 s |
 | 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | 等第 7 項 |
-| 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | 可以隨時做 |
+| 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | ✅ Mac 部分完成（`utils/memory.py`，已接進 `AnalyticCost`），結果見下方「記憶體公式」；**剩下在 Pi 上跑 `--calibrate` 多量幾個子網路再擬合一次** |
 | 10 | **block 時間查找表**：`uv run python -m utils.perf`（程式已在 `perf.py`），接進成本模型取代 FLOPs 估計 | **Pi** | 先裝風扇 |
 | 11 | **remat 倍率**：在 Pi 上量 checkpoint k 個 block（k = 0…L−ℓ）的時間倍率和峰值，接進成本模型。程式已有：`SubnetViT.set_checkpoint(k)`、`utils.remat` | Pi | 可以隨時做（先裝風扇）；不用等第 1 項 |
 
@@ -151,6 +151,24 @@
 - ℓ = 11 明顯最低，排名大致對；但 ℓ = 9 和 6 只差 0.9（完整實驗差 1.9），在 1 個 seed 的雜訊內，順序對調了。**要用第 8 項（約 10 個候選，含 T / B，Kendall τ）確認代理可信**，必要時再調批數或改用 2 個 seed。
 - 時間：Mac 上每個候選約 50–125 s（ℓ 越小越慢），NAS 若有 300 個可行候選約 6–10 小時；正式搜尋建議在 GPU（Colab / Nano5）跑，或先用 `--proxy-batches 10`。
 - 用法：`uv run python -m src.proxy --official S T B --cuts 6 9 11`；NAS：`uv run python -m utils.nas`（預設 `--accuracy core50`）。
+
+**記憶體公式（第 9 項，2026-12-09，`utils/memory.py`）**
+
+- 整個 process 的峰值 = runtime（245 MiB）+ 凍結段權重 + 可訓練段 ×3（參數、梯度、momentum）+ buffer + Learn mode 資料（新影格、新 latent、抽出的舊 latent、合併的訓練集）+ 訓練步峰值 + glibc fragmentation。
+- 訓練步峰值：每個 block 存的 activation 是 (D, I, H, h·N) 的線性式，用 autograd hook 精確量 63 種 block 擬合（誤差 ≤ 1.3 MiB；MLP 係數正好 2，對應 fc1 和 GELU 的輸出）；backward 暫存只用 H 一項（量測雜訊大，最大誤差 26 MiB）。
+- **修正舊公式的 checkpoint 錯誤**：重算 checkpoint block 時，後面 block 的 activation 已經釋放，峰值要取「forward 結束」和「重算」兩者的最大值，不是相加。舊公式在 ℓ=9、k=1 算出 916 MiB（比不做 remat 還多），Pi 實測 743 MiB；新公式 782 MiB。
+- **Mac 也能量記憶體了**：`perf.malloc_bytes()` 在 macOS 用 `malloc_zone_statistics`，量 AutoFormer-S 的訓練步峰值比 Pi 高 1.5–2.2%。所以訓練步峰值可以在 Mac 上驗證。
+- fragmentation = 148 MiB + 0.115 × 訓練步峰值（用 `REPORT.md` §7–8 的 5 個 Pi 點擬合；舊公式用固定 170 MiB）。
+
+| 驗證 | 結果 |
+|---|---|
+| Pi 實測（S，ℓ 11 / 9 / 6，k 0 / 1，5 個點）：整個 process RSS | 公式高估 +1.3–3.1% |
+| 同上：訓練步峰值 | 公式高估 +2.4–8.0%（約 +39 MiB，偏保守） |
+| Mac 實測：15 個 genome（官方 + 12 個隨機）× k，共 37 組訓練步峰值 | 平均絕對誤差 4.5%、最大 16%（小模型；絕對誤差都在 ±60 MiB 內） |
+
+- **重要發現：照新公式，AutoFormer-S 在 1 GB、batch 128 下任何 ℓ 都放不下**，連 ℓ = 11 全部 checkpoint 也要 1081 MiB（runtime 245、buffer 143、Learn mode 資料 83、訓練步 327、fragmentation 171 MiB）。這和 `REPORT.md` §7「ℓ = 11 在 1 GB cgroup 下很可能被 OOM」一致。官方子網路只有 T 放得下（ℓ=11 不用 remat 813 MiB；ℓ=9 要 checkpoint 1 個 block；ℓ=6 要 4 個）。
+  - NAS 會因此偏向 T 和較小的子網路。若要讓 S 可行，可以考慮（都還沒做）：batch 改 64（S ℓ=11 降到 897 MiB）、buffer 改 FP16 或 750 筆、Learn mode 不要合併成一個大張量（每個 mini-batch 才組）、在 Pi 上試 `MALLOC_ARENA_MAX=2` / `malloc_trim` 降低 fragmentation。
+- 還要做：在 Pi 上跑 `uv run python -m utils.memory --calibrate`（官方 T / S / B × ℓ 6 / 9 / 11 + 6 個隨機 genome，各 k = 0 和一半，每個在獨立 process 裡讀 VmHWM），再用 `--fit-pi` 重新擬合 fragmentation 和 runtime，並檢查 M1 的「沒用來校正的子網路誤差 ≤ 15%」。
 
 **特徵品質檢查結果（第 4 項，2026-12-08，`output/feature_check/20261208-161634.json`）**
 
@@ -255,6 +273,7 @@
 
 **現有程式碼**
 - `utils/subnet_split.py`：`split_subnet(genome)` 依 genome 從 tiny / small / base supernet 切出子網路，在 ℓ 切成兩個獨立的 nn.Module（`FrozenNet`、`PlasticNet`，各自擁有權重）；`save_split` 輸出 `full / frozen / plastic.pth` + `genome.json`；`--bench` 量測推論與訓練步時間。三個 supernet 驗證誤差皆為 0。
+- `utils/memory.py`：Learn mode 記憶體公式（第 9 項），`AnalyticCost` 用它算記憶體；`--pi-check`、`--validate`（Mac / Pi）、`--fit-blocks`、`--calibrate` + `--fit-pi`（Pi）。
 - `src/proxy.py`：NAS 用的 CORe50 代理準確率（`CORe50Proxy`，AccuracyProxy 介面）；latent 依前綴快取、結果寫 JSONL 跨次重用；`--selftest` 檢查快取與可重現性。
 - `src/cl.py`：持續學習核心。`ReservoirBuffer`（1500 筆）、`LatentReplay`（Learn mode：60 張新 + 300 筆舊、batch 128、2 epochs、SGD momentum；replay=0 是 naive）、`SLDA`（逐類別 Welford 更新，結果和一次計算完全相同）、`run_stream`（第 0 批 → 逐批學習 → 定期評估；測試集 latent 只算一次）。指標：final / avg acc（全部 50 個物件）、看過物件的準確率、forgetting（只算看過之後的評估點）。
 - `utils/feature_check.py`：特徵品質檢查。凍結的官方子網路取第 ℓ 層 latent（patch token 平均），訓練 LDA（SLDA 封閉解）和 logistic regression；比較 128 對 224、ℓ = 6 / 9 / 11 / L；batch0（只看第 0 批）和 all50（降採樣全部訓練資料）兩種設定。
