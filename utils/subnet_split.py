@@ -1,5 +1,5 @@
 """
-從 AutoFormer 官方 supernet-small 切出子網路，並在第 l 層切成
+從 AutoFormer 官方 supernet（tiny / small / base）切出子網路（CLI 只示範 AutoFormer-S），並在第 l 層切成
   Frozen  (patch embed + block 1..l，凍結、只推論，輸出 latent)
   Plastic (block l+1..L + norm + 50 類 head，在裝置上訓練)
 給 latent replay 持續學習使用。
@@ -36,8 +36,27 @@ if "torch._six" not in sys.modules:
 from model.supernet_transformer import Vision_TransformerSuper  # noqa: E402
 from model.module.Linear_super import LinearSuper  # noqa: E402
 
-# supernet-S 的最大架構（Cream/AutoFormer/experiments/supernet/supernet-S.yaml）
-SUPERNET_S = dict(embed_dim=448, depth=14, num_heads=7, mlp_ratio=4.0)
+# 三個 supernet 的最大架構（Cream/AutoFormer/experiments/supernet/supernet-{T,S,B}.yaml）
+SUPERNETS = {
+    "tiny": dict(embed_dim=256, depth=14, num_heads=4, mlp_ratio=4.0),
+    "small": dict(embed_dim=448, depth=14, num_heads=7, mlp_ratio=4.0),
+    "base": dict(embed_dim=640, depth=16, num_heads=10, mlp_ratio=4.0),
+}
+SUPERNET_S = SUPERNETS["small"]
+
+# 權重檔放在專案的 weights/ 或專案外一層的 weights/（不進 git）
+# 下載：https://github.com/silent-chen/AutoFormer-model-zoo/releases/download/v1.0/supernet-{tiny,small,base}.pth
+WEIGHT_DIRS = [os.path.join(HERE, "..", "weights"), os.path.join(HERE, "..", "..", "weights")]
+
+
+def default_ckpt(supernet="small"):
+    """回傳第一個存在的 supernet-<name>.pth；都找不到就回傳專案 weights/ 下的路徑（讓錯誤訊息指向那裡）"""
+    name = f"supernet-{supernet}.pth"
+    for d in WEIGHT_DIRS:
+        path = os.path.normpath(os.path.join(d, name))
+        if os.path.exists(path):
+            return path
+    return os.path.normpath(os.path.join(WEIGHT_DIRS[0], name))
 
 # 官方搜尋出的 AutoFormer-S 子網路（Cream/AutoFormer/experiments/subnet/AutoFormer-S.yaml，ImageNet 81.7%）
 AUTOFORMER_S = dict(
@@ -48,8 +67,15 @@ AUTOFORMER_S = dict(
 )
 
 
-def build_supernet(ckpt_path, img_size=128, num_classes=1000):
+def build_supernet(ckpt_path=None, img_size=128, num_classes=1000, supernet="small"):
     # 官方測試指令使用 --gp --change_qk --relative_position，這裡一併開啟
+    arch = SUPERNETS[supernet]
+    ckpt_path = ckpt_path or default_ckpt(supernet)
+    if not os.path.exists(ckpt_path):
+        raise FileNotFoundError(
+            f"找不到 {ckpt_path}。下載：curl -L -o weights/supernet-{supernet}.pth "
+            f"https://github.com/silent-chen/AutoFormer-model-zoo/releases/download/v1.0/supernet-{supernet}.pth"
+        )
     model = Vision_TransformerSuper(
         img_size=img_size,
         patch_size=16,
@@ -59,7 +85,7 @@ def build_supernet(ckpt_path, img_size=128, num_classes=1000):
         change_qkv=True,
         relative_position=True,
         max_relative_position=14,
-        **SUPERNET_S,
+        **arch,
     )
 
     # 權重是在 GPU 上存的，一定要 map_location='cpu'（Pi 沒有 CUDA）
@@ -85,7 +111,7 @@ def build_supernet(ckpt_path, img_size=128, num_classes=1000):
     # 換成 CORe50 的 50 類 head（ImageNet 的 1000 類 head 用不到）
     if num_classes != 1000:
         model.num_classes = num_classes
-        model.head = LinearSuper(SUPERNET_S["embed_dim"], num_classes)
+        model.head = LinearSuper(arch["embed_dim"], num_classes)
     return model
 
 
@@ -132,10 +158,7 @@ def trainable_parameters(sup, l):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--ckpt",
-        default=os.path.join(HERE, "..", "weights", "supernet-small.pth"),
-    )
+    ap.add_argument("--ckpt", default=None, help="預設：weights/supernet-small.pth")
     ap.add_argument("--img-size", type=int, default=128)
     ap.add_argument("--latent-layer", "-l", type=int, default=9)
     ap.add_argument("--num-classes", type=int, default=50)

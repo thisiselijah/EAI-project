@@ -11,6 +11,7 @@
   - 對照組：DeiT-S、DeiT-B（timm），不參與搜尋。
   - 一律 128×128 輸入，65 tokens（絕對位置編碼從 14×14 內插成 8×8）。
 - **切層：** 第 $1..\ell$ 層凍結，只做推論（`no_grad`）；第 $\ell+1..L$ 層加分類頭可訓練，FP32、SGD。$\ell$ 是 NAS 搜尋的變數之一。
+  - **決定（2026-12-08）：** NICv2 的第 0 批（初始批次）也只訓練第 $\ell+1..L$ 層，凍結層從頭到尾都是 ImageNet 權重。選這個是因為做得最快：凍結段的輸出固定，latent 可以快取，代理準確率和 Learn mode 用同一套程式。代價是凍結層沒有適應 CORe50 和 128×128，準確率可能較低（用特徵品質檢查確認）。
 - **Learn mode（每個新物件一次）：**
   1. 影格以 20 fps 進來，縮到 128×128，時間降採樣只留 20%。
   2. 留下的影格過凍結層，得到 latent。
@@ -28,11 +29,14 @@
   - 交配和突變只在同一個 supernet 內做。
 - **目標：** $\max \text{Acc} / T_{train}$，限制 $M \le 1$ GB。
   - $M$、$T_{train}$ 都是 Learn mode 的情境：只訓練第 $\ell+1..L$ 層，batch 128。
-- **$T_{limit}$：** 同一個 $\ell$ 下，DeiT-S 只靠 remat 壓進 1 GB 時的每批時間（對應 base paper 的 Remat baseline）。
+- **時間限制（決定 2026-12-08，取代 base paper 的 $T_{limit}$）：** 學一個新物件的時間 $T_{learn}$ ≤ 60 s。
+  - $T_{learn}$ = 凍結段前向（300 張 × 20% = 60 張新影格）+ 訓練步數 × $T_{train}$；60 張新 latent + 300 筆舊 latent、mini-batch 128、2 epochs → 6 步。
+  - 原本的 $T_{limit}$（同一個 $\ell$ 下 DeiT-S 加 remat 的每批時間）對較深的候選不公平：候選有 12–16 層，DeiT-S 只有 12 層，例如 $\ell$ = 11 時 DeiT-S 只剩 1 層可訓練。改用專案本身的 1 分鐘需求，對所有候選一致，也不用另外量 DeiT-S。
+  - 和論文不同，報告要註明；DeiT-S 加 remat 仍保留為對照組（Remat-only）。
 - **每個候選的評估（Algorithm 1）：** 用成本模型估計，不上 Pi。
   1. 估 $M$。
   2. $M$ > 1 GB 就套用 remat，重新估 $M$ 和 $T_{train}$。
-  3. $T_{train}$ > $T_{limit}$ 就淘汰。
+  3. $T_{learn}$ > 60 s 就淘汰。
   4. 剩下的量代理準確率。
 - **成本模型：** 照 base paper 的分工，在主機上搜尋、在 Pi 上部署。base paper 是在 Xeon 上搜尋、在 Pi 4 上微調（§4.3–4.4）；這裡更進一步，讓成本反映 Pi 4 的實況。
   - 記憶體：由子網路設定解析式計算權重、梯度、optimizer 狀態、activation，再用 Pi 實測的 peak RSS 校正常數項。
@@ -73,18 +77,32 @@
 | W5–6（M3） | Demo（Recognize → 新物件 → Learn → 再辨識，介面顯示時間和記憶體）；NICv2 的準確度和遺忘曲線；NAS 對照組的取捨圖（仿 base paper Fig. 4） | Demo 能現場跑；曲線和 Colab 的結果一致 |
 | W7–8（stretch） | $\ell$ 的範圍擴大；INT8 buffer 和凍結層、latent 壓縮、能耗量測；如果拿到 FLORA supernet，換成低秩搜尋空間再跑一次 | MVP 完成後才開始 |
 
-**近期工作順序（M1，先在本機做）**
+**目前策略（2026-12-08 更新）**
 
-| 順序 | 工作 | 產出 | 之後到 Pi 上要補的 |
+已做的決定：
+- **第 0 批只訓練第 $\ell+1..L$ 層**：凍結層一律是 ImageNet 權重，latent 可以快取，做得最快（見「切層」）。
+- **時間限制改成 $T_{learn}$ ≤ 60 s**，取代 base paper 的 $T_{limit}$（見「NAS」）。
+- **remat 繼續修 Rockmate**；NAS 成本模型在修好前先用 checkpoint 近似。
+- **分工**：Rockmate CPU 移植由 teenSpirit 負責（分支 `feature/training-on-pi`）；NAS 相關（下表第 2–11 項）由 brain 負責（分支 `feature/nas-search`）。
+- **在哪裡跑**：寫程式和 NAS 搜尋在 Mac；代理準確率和完整 NICv2 準確率在 GPU（Mac MPS 先試，正式用 Colab 或 Nano5）；時間和記憶體只在 Pi 上量。
+
+**近期工作順序（M1）**
+
+| 順序 | 工作 | 在哪做 | 狀態 / 前置條件 |
 |---|---|---|---|
-| 1 | **Rockmate 移植到 CPU（進行中，最優先）**：現況與待辦見下方「Rockmate CPU 移植」 | 和論文一致的 remat，NAS 的 remat 倍率 | 每一步都在 Pi 上驗證 |
-| 2 | **通用的子網路建構和匯出**：吃任意 genome（三個 supernet 都支援），匯出成獨立的 ViT，並驗證匯出前後的輸出一致；DeiT-S / -B 也套用同樣的 Frozen / Plastic 切法 | 第 1、3、4、5 項和 Pi 端都會用到 | 無 |
-| 3 | **NAS 骨架**（`utils/nas.py`，✅ 骨架完成）：genome、交配和突變、Algorithm 1 的流程、fitness = Acc / T；成本模型和代理準確率先做成可替換的介面，暫時用假資料 | 整個搜尋流程能先跑通 | 換上真的查找表 |
-| 4 | **記憶體公式**：從 genome 和 $\ell$ 算出權重、梯度、activation、buffer 的記憶體，用 `perf.py` 的 mallinfo2 量測檢查結構是否正確（只支援 Linux） | 成本模型的記憶體部分 | 用 Pi 實測校正常數：runtime 約 211–245 MiB，glibc malloc 額外約 170 MiB（`REPORT.md` §7） |
-| 5 | **持續學習核心**：下載 CORe50（128×128 版），寫 NICv2-391 串流、reservoir buffer、SLDA、評估指標，在 Mac（MPS）上跑小規模的 latent replay | 代理準確率的基礎、baselines 的初步數字 | 無 |
-| 6 | **Pi 端量測腳本**：包好 `systemd-run`、量 peak RSS 和每批時間、記錄溫度和時脈，並產生 block 時間查找表 | 腳本寫好，到 Pi 上直接跑 | 在 Pi 上執行 |
+| 1 | **Rockmate 移植到 CPU**：現況與待辦見下方「Rockmate CPU 移植」 | Mac + Pi | 進行中（teenSpirit） |
+| 2 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T、Pareto 前緣；成本模型和代理準確率是可替換的介面 | Mac | ✅ 完成，時間限制已改成 $T_{learn}$ ≤ 60 s；目前用佔位的 `AnalyticCost` 和**假的** `FakeAccuracy` |
+| 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
+| 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | 等第 3 項 |
+| 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
+| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | 等第 3、4 項 |
+| 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | 等第 5、6 項 |
+| 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | 等第 7 項 |
+| 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | 可以隨時做 |
+| 10 | **block 時間查找表**：`uv run python -m utils.perf`（程式已在 `perf.py`），接進成本模型取代 FLOPs 估計 | **Pi** | 先裝風扇 |
+| 11 | **remat 倍率**：Rockmate 修好後量時間倍率，接進成本模型 | Pi | 等第 1 項 |
 
-第 1 項決定 remat 能不能對齊論文，最優先；第 2 項是其他工作的基礎，也是 AutoFormer 能交給 Rockmate 的前提，可以同時進行。
+建議順序：第 3 → 4 項先做（結果會影響後面的設計）；同時進行第 5 項（Mac）和裝風扇（Pi）；接著第 6 → 7 → 8 項；第 9–11 項穿插在等待時做。M1 結束時，第 7–11 項要全部換掉佔位版本，NAS 才能正式跑。
 
 **Rockmate CPU 移植**（詳細數據見 `REPORT.md` §2–6）
 
@@ -134,14 +152,19 @@
   - [ ] 和 Mac 的數字比較，得到 Pi 4 的速度倍率，用來修正「Pi 4 的速度」那項風險的粗估。
 
 **現有程式碼**
-- `utils/subnet_split.py`：載入 supernet-S（128×128）並切成 Frozen / Plastic，目前只寫死 AutoFormer-S。
+- `utils/subnet_split.py`：載入 tiny / small / base supernet（128×128，`build_supernet(..., supernet=)`），切成 Frozen / Plastic；CLI 只示範 AutoFormer-S。
+- `autoformer_cl/export_subnet.py` + `vit_subnet.py`：任意 genome 匯出成獨立 ViT（`--official`、`--nas --rank`、`--genome`、`--config`、`--selftest`），輸出到 `output/subnets/`。
 - `utils/nas.py`：演化搜尋骨架（分支 `feature/nas-search`）。genome、突變和交配（照 `Cream/AutoFormer/evolution.py`）、Algorithm 1、Pareto 前緣都寫好了，`--selftest` 會檢查參數量公式和搜尋流程。
   - 成本模型和代理準確率是可替換的介面，目前用佔位版本：`AnalyticCost`（解析式，常數取自 `REPORT.md`，未校正；remat 用 checkpoint 近似）、`FakeAccuracy`（**假的**）。
   - 待換成：block 時間查找表、校正過的記憶體公式、Rockmate 倍率、CORe50 代理準確率。
   - 官方 AutoFormer-T 有幾層 mlp ratio 是 3.0，不在 tiny 的搜尋空間裡，只當初始族群，子代要完全符合搜尋空間。
-  - 待確認：T_limit 定義為「同一個 ℓ 下的 DeiT-S（12 層）」，但候選有 12–16 層，同一個 ℓ 的可訓練層數不同（例如 ℓ=11 時 DeiT-S 只剩 1 層），對較深的候選不公平。
+  - 時間限制已改成 $T_{learn}$ ≤ 60 s（`LearnMode`，`--learn-limit` 可調），不再用 DeiT-S 的 $T_{limit}$。
+  - remat 暫用 checkpoint 近似；決定繼續修 Rockmate（2026-12-08），修好後把 Rockmate 的倍率接進成本模型。
+- `src/core50.py`：CORe50（128×128）和 NICv2 批次清單的讀取（分支 `feature/nas-search`）。`--check` 檢查檔案並列出統計。
+  - NICv2-391 run0 實測：第 0 批 2999 張（10 個物件，每類 1 個）；第 1–390 批每批 293–300 張，都是「一個物件在一個 session」的連續影格，其中 40 批帶來新物件，其餘是看過的物件換 session；測試集是 session 3、7、10 共 44972 張，另有精簡版 2249 張。
+  - 標籤是物件 0–49（50 類），不是 10 個大類。
 - 要新增的部分：
-  - 持續學習核心：CORe50 NICv2-391 串流、reservoir buffer、SLDA、評估指標（final / avg acc、遺忘）。
+  - 持續學習核心：reservoir buffer、SLDA、評估指標（final / avg acc、遺忘）。
   - Colab 實驗：latent replay 各變體和 baselines（naive fine-tune、SLDA、FSA + SLDA），以及 NAS 用的代理準確率。
   - 通用的子網路建構和匯出：吃任意 genome，三個 supernet 都支援，匯出成獨立 ViT。DeiT-S / -B 也用同樣的 Frozen / Plastic 切法。
   - Pi 端量測腳本：單一設定的 peak RSS 和每批時間，加上 block 時間查找表。

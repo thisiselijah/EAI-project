@@ -7,8 +7,15 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 每個候選的評估（Algorithm 1，用成本模型估計，不上 Pi）：
   1. 估 M（Learn mode：第 1..ℓ 層凍結，第 ℓ+1..L 層 + 分類頭可訓練，batch 128）
   2. M > 預算就套用 remat，重新估 M 和 T_train；remat 也壓不進去就淘汰
-  3. T_train > T_limit(ℓ) 就淘汰
+  3. Learn mode 學一個新物件的時間 T_learn > 上限（預設 60 s）就淘汰
   4. 剩下的才算代理準確率（最貴的一步），fitness = Acc / T_train
+
+時間限制：不用 base paper 的 T_limit（同一個 ℓ 下 DeiT-S 加 remat 的每批時間）。
+候選有 12–16 層，同一個 ℓ 的可訓練層數不同，用 12 層的 DeiT-S 當上限對較深的候選不公平；
+改用專案本身的需求「每個新物件約 1 分鐘內學會」，對所有候選一致，也不用另外量 DeiT-S。
+  T_learn = 凍結段前向（新影格）+ 訓練步數 × T_train
+  新影格 = 300 張 × 20%（時間降採樣）= 60 張；每次訓練 60 張新 latent + 300 筆舊 latent，
+  mini-batch 128、2 epochs → 2 × ceil(360 / 128) = 6 步
 
 演化流程照 Cream/AutoFormer/evolution.py：
   初始族群 = 官方 AutoFormer-T / -S / -B（各搭配每個 ℓ）+ 隨機子網路，
@@ -117,8 +124,8 @@ def is_valid(g: Genome, cuts: Sequence[int] = CUTS) -> bool:
 # 注意：AutoFormer-T 有幾層 mlp ratio 是 3.0，不在 tiny 的 SEARCH_SPACE（3.5、4.0）裡，
 # 但仍在 supernet 的範圍內（super mlp 4.0），所以官方子網路只檢查 within_supernet()，
 # 由它們產生的子代則要完全符合 SEARCH_SPACE。
-SUPER = {"tiny": dict(embed=256, mlp=4.0, heads=4), "small": dict(embed=448, mlp=4.0, heads=7),
-         "base": dict(embed=640, mlp=4.0, heads=10)}
+SUPER = {"tiny": dict(embed=256, mlp=4.0, heads=4, depth=14), "small": dict(embed=448, mlp=4.0, heads=7, depth=14),
+         "base": dict(embed=640, mlp=4.0, heads=10, depth=16)}
 
 
 def within_supernet(g: Genome, cuts: Sequence[int] = CUTS) -> bool:
@@ -127,6 +134,7 @@ def within_supernet(g: Genome, cuts: Sequence[int] = CUTS) -> bool:
     return (
         s is not None
         and g.embed <= s["embed"]
+        and g.depth <= s["depth"]
         and len(g.heads) == g.depth
         and all(0 < r <= s["mlp"] for r in g.mlp)
         and all(0 < h <= s["heads"] for h in g.heads)
@@ -155,9 +163,28 @@ def official_genomes(cuts: Sequence[int] = CUTS) -> List[Genome]:
     return [Genome(cut=c, **cfg) for cfg in OFFICIAL.values() for c in cuts]
 
 
-# 對照組 DeiT-S（T_limit 用）：結構不在搜尋空間裡（沒有相對位置編碼），
-# 佔位成本模型先用相同尺寸的 AutoFormer block 近似；正式的 T_limit 要在 Pi 上實測。
-DEIT_S = dict(supernet="small", embed=384, mlp=(4.0,) * 12, heads=(6,) * 12)
+
+@dataclass(frozen=True)
+class LearnMode:
+    """Learn mode 學一個新物件的設定（TODO.md 的「Learn mode」）"""
+
+    frames: int = 300  # 一個新物件的影格數（NICv2 每批約 300 張）
+    keep: float = 0.2  # 時間降採樣只留 20%
+    replay: int = 300  # 每次從 buffer 抽的舊 latent
+    batch: int = 128
+    epochs: int = 2
+    limit_s: float = 60.0  # 每個新物件要在這個時間內學會
+
+    @property
+    def new_images(self) -> int:
+        return round(self.frames * self.keep)
+
+    @property
+    def steps(self) -> int:
+        return self.epochs * math.ceil((self.new_images + self.replay) / self.batch)
+
+    def learn_s(self, train_s: float, frozen_s_per_image: float) -> float:
+        return self.new_images * frozen_s_per_image + self.steps * train_s
 
 
 # =====================================================================
@@ -210,6 +237,7 @@ class Cost:
 
     memory_bytes: int  # 整個 process 的峰值（要 ≤ 預算）
     train_s: float  # 每批（batch 128）訓練時間 T_train
+    frozen_s_per_image: float = 0.0  # 凍結段（patch embedding + 第 1..ℓ 層）每張影像的前向時間
     remat: Optional[dict] = None  # 有套用 remat 時的排程摘要
     breakdown: Dict[str, int] = field(default_factory=dict)
 
@@ -220,9 +248,6 @@ class CostModel(Protocol):
 
     def remat(self, g: Genome, budget_bytes: int) -> Optional[Cost]:
         """套用 remat 壓進預算後的記憶體和時間；壓不進去回傳 None"""
-
-    def t_limit(self, cut: int, budget_bytes: int) -> float:
-        """同一個 ℓ 下，DeiT-S 只靠 remat 壓進預算時的每批時間（Remat baseline）"""
 
 
 AccuracyProxy = Callable[[Genome], float]
@@ -240,7 +265,7 @@ class AnalyticCost:
 
     記憶體 = runtime + glibc 額外 + 凍結段權重 + 可訓練段（參數、梯度、momentum）
              + replay buffer + 訓練步 activation 峰值
-    時間   = 可訓練段 FLOPs（前向 ×3 ≈ 前向 + 反向）÷ 有效 GFLOPS
+    時間   = 可訓練段 FLOPs（前向 ×3 ≈ 前向 + 反向）÷ 有效 GFLOPS；凍結段只算前向
     remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算
 
     常數來自 REPORT.md（Pi 4、torch 2.7.1、沒風扇）：
@@ -263,11 +288,16 @@ class AnalyticCost:
         attn_maps = 2 * heads * n * n  # softmax 前後
         return 4 * self.batch * (n * per_token + attn_maps)
 
-    def block_fwd_flops(self, embed: int, mlp: float, heads: int) -> float:
+    def block_fwd_flops(self, embed: int, mlp: float, heads: int, batch: Optional[int] = None) -> float:
         inner, hidden, n = heads * HEAD_DIM, int(embed * mlp), N_TOKENS
         linear = 2 * n * (embed * 3 * inner + inner * embed + 2 * embed * hidden)
         attn = 2 * n * n * inner * 2 * 2  # qk、av，加上 K / V 的相對位置項
-        return self.batch * (linear + attn)
+        return (self.batch if batch is None else batch) * (linear + attn)
+
+    def frozen_s_per_image(self, g: Genome) -> float:
+        patch = 2 * (N_TOKENS - 1) * 3 * PATCH * PATCH * g.embed
+        blocks = sum(self.block_fwd_flops(g.embed, r, h, batch=1) for r, h in zip(g.mlp[: g.cut], g.heads[: g.cut]))
+        return (patch + blocks) / (self.gflops * 1e9)
 
     def _blocks(self, g: Genome):
         return list(zip(g.mlp[g.cut:], g.heads[g.cut:]))
@@ -293,7 +323,7 @@ class AnalyticCost:
         if n_ckpt:
             share = sum(flops[:n_ckpt]) / sum(flops)
             train *= 1 + self.recompute_overhead * share
-        return Cost(sum(breakdown.values()), train, breakdown=breakdown)
+        return Cost(sum(breakdown.values()), train, self.frozen_s_per_image(g), breakdown=breakdown)
 
     def cost(self, g: Genome) -> Cost:
         return self._cost(g, 0)
@@ -305,14 +335,6 @@ class AnalyticCost:
                 c.remat = {"method": "checkpoint", "blocks": k}
                 return c
         return None
-
-    def t_limit(self, cut: int, budget_bytes: int) -> float:
-        g = Genome(cut=cut, **DEIT_S)
-        c = self.cost(g)
-        if c.memory_bytes > budget_bytes:
-            # 全部 checkpoint 也壓不進去時，仍用全部 checkpoint 的時間當上限
-            c = self.remat(g, budget_bytes) or self._cost(g, len(self._blocks(g)))
-        return c.train_s
 
 
 class FakeAccuracy:
@@ -341,7 +363,7 @@ class Evaluation:
     reason: str  # ok / memory / time
     memory_bytes: int
     train_s: float
-    t_limit_s: float
+    learn_s: float  # 學一個新物件的時間 T_learn
     remat: Optional[dict] = None
     acc: Optional[float] = None
     fitness: Optional[float] = None
@@ -360,9 +382,9 @@ class Evaluation:
 class Evaluator:
     """Algorithm 1；結果依 genome 快取，代理準確率只對通過限制的候選算"""
 
-    def __init__(self, cost: CostModel, accuracy: AccuracyProxy, budget_bytes: int, cuts: Sequence[int]):
-        self.cost_model, self.accuracy, self.budget = cost, accuracy, budget_bytes
-        self.t_limits = {c: cost.t_limit(c, budget_bytes) for c in cuts}
+    def __init__(self, cost: CostModel, accuracy: AccuracyProxy, budget_bytes: int,
+                 learn: LearnMode = LearnMode()):
+        self.cost_model, self.accuracy, self.budget, self.learn = cost, accuracy, budget_bytes, learn
         self.cache: Dict[Genome, Evaluation] = {}
 
     def __call__(self, g: Genome) -> Evaluation:
@@ -371,17 +393,17 @@ class Evaluator:
         return self.cache[g]
 
     def _evaluate(self, g: Genome) -> Evaluation:
-        t_lim = self.t_limits[g.cut]
+        learn_s = lambda c: self.learn.learn_s(c.train_s, c.frozen_s_per_image)  # noqa: E731
         c = self.cost_model.cost(g)  # 1. 估 M
         if c.memory_bytes > self.budget:  # 2. 超過預算就 remat
             r = self.cost_model.remat(g, self.budget)
             if r is None:
-                return Evaluation(g, False, "memory", c.memory_bytes, c.train_s, t_lim, breakdown=c.breakdown)
+                return Evaluation(g, False, "memory", c.memory_bytes, c.train_s, learn_s(c), breakdown=c.breakdown)
             c = r
-        if c.train_s > t_lim:  # 3. 超過 T_limit 就淘汰
-            return Evaluation(g, False, "time", c.memory_bytes, c.train_s, t_lim, c.remat, breakdown=c.breakdown)
+        if learn_s(c) > self.learn.limit_s:  # 3. 學一個新物件超過時間上限就淘汰
+            return Evaluation(g, False, "time", c.memory_bytes, c.train_s, learn_s(c), c.remat, breakdown=c.breakdown)
         acc = self.accuracy(g)  # 4. 代理準確率
-        return Evaluation(g, True, "ok", c.memory_bytes, c.train_s, t_lim, c.remat,
+        return Evaluation(g, True, "ok", c.memory_bytes, c.train_s, learn_s(c), c.remat,
                           acc=acc, fitness=acc / c.train_s, breakdown=c.breakdown)
 
 
@@ -567,7 +589,7 @@ def selftest():
     print("✓ 官方 AutoFormer-T / -S / -B 設定和 yaml 一致" if yaml else "✓ 官方設定合法（沒有 pyyaml，略過和 yaml 的比對）")
 
     # 3. 突變和交配只產生合法候選，且不跨 supernet
-    s = Search(Evaluator(AnalyticCost(), FakeAccuracy(), GiB, CUTS), SearchConfig(seed=0), log=lambda _: None)
+    s = Search(Evaluator(AnalyticCost(), FakeAccuracy(), GiB), SearchConfig(seed=0), log=lambda _: None)
     for _ in range(2000):
         a = s.random_genome()
         m = s.mutate(a)
@@ -578,7 +600,7 @@ def selftest():
     print("✓ 隨機、突變、交配都只產生合法候選，且不跨 supernet")
 
     # 4. 小規模搜尋能跑完，Pareto 前緣是非支配的
-    ev = Evaluator(AnalyticCost(), FakeAccuracy(), GiB, CUTS)
+    ev = Evaluator(AnalyticCost(), FakeAccuracy(), GiB)
     top = Search(ev, SearchConfig(generations=3, population=20, mutation=10, crossover=10, seed=0),
                  log=lambda _: None).run()
     assert top and all(e.feasible for e in top)
@@ -606,6 +628,7 @@ def main():
     p.add_argument("--cuts", type=int, nargs="+", default=list(CUTS))
     p.add_argument("--budget-mib", type=float, default=1024, help="記憶體預算（整個 process）")
     p.add_argument("--batch", type=int, default=128)
+    p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
     a = p.parse_args()
@@ -615,11 +638,12 @@ def main():
         return
 
     budget = int(a.budget_mib * MiB)
-    ev = Evaluator(AnalyticCost(batch=a.batch), FakeAccuracy(), budget, a.cuts)
+    learn = LearnMode(batch=a.batch, limit_s=a.learn_limit)
+    ev = Evaluator(AnalyticCost(batch=a.batch), FakeAccuracy(), budget, learn)
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
     print("⚠ 成本模型未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
-    print("T_limit（DeiT-S 近似 + remat）：" + "，".join(f"ℓ={c}: {t:.2f} s" for c, t in ev.t_limits.items()))
+    print(f"時間限制：學一個新物件 ≤ {learn.limit_s:.0f} s（{learn.new_images} 張新影格、每次 {learn.steps} 個訓練步）")
 
     search = Search(ev, cfg)
     top = search.run()
@@ -629,7 +653,7 @@ def main():
     print("\nTop-k：")
     for i, e in enumerate(top, 1):
         rm = f"，remat {e.remat['blocks']} 個 block" if e.remat else ""
-        print(f"  {i:>2}. Acc/T {e.fitness:.4f}  acc {e.acc:.3f}  T {e.train_s:.2f} s  "
+        print(f"  {i:>2}. Acc/T {e.fitness:.4f}  acc {e.acc:.3f}  T {e.train_s:.2f} s  T_learn {e.learn_s:.1f} s  "
               f"M {e.memory_bytes / MiB:.0f} MiB{rm}  {e.genome.key()}")
     print(f"Pareto 前緣：{len(front)} 個")
 
@@ -641,7 +665,7 @@ def main():
             "placeholder": {"cost": "AnalyticCost（未校正）", "accuracy": "FakeAccuracy（假的）"},
             "args": vars(a),
             "budget_mib": a.budget_mib,
-            "t_limit_s": ev.t_limits,
+            "learn_mode": asdict(learn),
             "history": search.history,
             "top": [e.to_dict() for e in top],
             "pareto": [e.to_dict() for e in front],

@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
+    "pillow>=12.3.0",  # 讀 CORe50 的 PNG
     # 以 Pi 4 為準：Pi 4（Cortex-A72，ARMv8.0）跑新版 torch 會 Illegal instruction
     # （實測 2.15.0 不行、2.7.1 可以）。所有平台固定同一版
     "torch==2.7.1",
