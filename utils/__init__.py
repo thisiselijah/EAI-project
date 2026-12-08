@@ -4,5 +4,6 @@ utils：供 src/ 和實驗腳本共用的工具（在 repo 根目錄用 `python 
   perf          訓練的記憶體與時間量測、記憶體預算換算
   remat         依記憶體預算做 rematerialization（Rockmate CPU 版 + checkpoint 備案）
   subnet_split  從 AutoFormer supernet 切出子網路，分成 Frozen / Plastic
+  feature_check 凍結特徵在 CORe50 上的品質（線性分類器、128 對 224、各切層）
   nas           整合 remat 的演化搜尋（骨架；成本模型和準確率暫用佔位版本）
 """

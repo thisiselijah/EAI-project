@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
-from utils.nas import CUTS, OFFICIAL, Genome, Search, SearchConfig, frozen_params, plastic_params, within_supernet  # noqa: E402
+from utils.nas import CUTS, IMG_SIZE, NUM_CLASSES, OFFICIAL, Genome, Search, SearchConfig, frozen_params, plastic_params, within_supernet  # noqa: E402
 from utils.subnet_split import build_supernet, default_ckpt  # noqa: E402
 from vit_subnet import SubnetViT, load_subnet, save_subnet  # noqa: E402
 
@@ -113,8 +113,9 @@ def export_genome(g: Genome, img_size=128, num_classes=50, ckpt=None, sup=None, 
     sup = sup or build_supernet(ckpt, img_size, num_classes, supernet=g.supernet)
     net = export(sup, cfg, img_size, num_classes)
     result = {"genome": g, "net": net, "params": sum(p.numel() for p in net.parameters())}
-    # NAS 成本模型的參數公式要和實際模型一致
-    assert result["params"] == frozen_params(g) + plastic_params(g), "utils.nas 的參數公式和匯出模型不一致"
+    # NAS 成本模型的參數公式要和實際模型一致（公式固定 128 輸入、50 類，其他設定時位置編碼 / head 大小不同）
+    if (img_size, num_classes) == (IMG_SIZE, NUM_CLASSES):
+        assert result["params"] == frozen_params(g) + plastic_params(g), "utils.nas 的參數公式和匯出模型不一致"
     if check:
         diff, diff_split = verify(sup, net, cfg, img_size, g.cut)
         result.update(diff=diff, diff_split=diff_split)
