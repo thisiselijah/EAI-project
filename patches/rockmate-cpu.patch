@@ -222,7 +222,7 @@ index 1917708..cd9fe86 100644
  class MemoryTrackerCUDA(MemoryTracker):
      def maximum(self):
 diff --git a/rockmate/src/rockmate/compiler.py b/rockmate/src/rockmate/compiler.py
-index 3476733..59a6d06 100644
+index 3476733..f8b08ae 100644
 --- a/rockmate/src/rockmate/compiler.py
 +++ b/rockmate/src/rockmate/compiler.py
 @@ -6,6 +6,7 @@ from rkgb.lowlevel.ast_add_on import (
@@ -267,7 +267,33 @@ index 3476733..59a6d06 100644
      }
  
  
-@@ -473,7 +474,10 @@ class Fct_mem_alloc(RK_Fct):
+@@ -246,11 +247,20 @@ class Fct_del(RK_Fct):
+         self.storage.get_val(self.target_name).grad = None
+ 
+     def del_base(self):
+-        if self.storage.get_val(self.target_name)._base is None:
+-            return
+-        self.storage.get_val(self.target_name)._base.data = torch.empty(0, 
+-                                                                        dtype=self.storage.dtype,
+-                                                                        device=self.storage.gd["device"])
++        # The base of a view is reachable from the tensor the op produced
++        # (`_<target>`, which keeps its grad_fn), not from `<target>`, a
++        # detached alias whose `_base` is None. On CPU, aten.linear on a 3-D
++        # input returns a view of the 2-D addmm result, so without this the
++        # base (the actual activation) is never freed.
++        for name in (self.target_name, f"_{self.target_name}"):
++            try:
++                base = self.storage.get_val(name)._base
++            except Exception:  # no `_<target>` for tensors without grad
++                continue
++            if base is not None:
++                base.data = torch.empty(0,
++                                        dtype=self.storage.dtype,
++                                        device=self.storage.gd["device"])
+ 
+     def del_var(self):
+         self.storage.ld[self.target_name] = torch.empty(0, 
+@@ -473,7 +483,10 @@ class Fct_mem_alloc(RK_Fct):
          else:
              self.device = device
          self.kwargs = kwargs
@@ -279,7 +305,7 @@ index 3476733..59a6d06 100644
              self.kwargs["pin_memory"] = True
          self.shape_name = target_name if shape is None else shape
  
-@@ -575,7 +579,7 @@ class Fct_offload(RK_Fct):
+@@ -575,7 +588,7 @@ class Fct_offload(RK_Fct):
          pass
  
      def __call__(self):
@@ -288,7 +314,7 @@ index 3476733..59a6d06 100644
              pass
              self.offload_fct[self.offload_mode]()
  
-@@ -647,7 +651,7 @@ class Fct_prefetch(RK_Fct):
+@@ -647,7 +660,7 @@ class Fct_prefetch(RK_Fct):
          pass
  
      def __call__(self):
@@ -297,7 +323,7 @@ index 3476733..59a6d06 100644
              self.prefetch_fct[self.prefetch_mode]()
              # torch.cuda.synchronize()
              # with torch.cuda.stream(self.storage.gd["main_stream"]):
-@@ -661,10 +665,10 @@ class Fct_synchronize(RK_Fct):
+@@ -661,10 +674,10 @@ class Fct_synchronize(RK_Fct):
          self.target_name = f"Synchronize_{stream}"
  
      def wait_stream(self):
@@ -310,7 +336,7 @@ index 3476733..59a6d06 100644
  
      def __call__(self):
          if self.stream:
-@@ -679,9 +683,11 @@ class Fct_record_event(RK_Fct):
+@@ -679,9 +692,11 @@ class Fct_record_event(RK_Fct):
          self.stream = stream
  
      def __call__(self):
@@ -324,7 +350,7 @@ index 3476733..59a6d06 100644
              self.storage.events[self.target_name].record(self.storage.gd[self.stream])
  
  
-@@ -738,7 +744,9 @@ class Fct_to_storage(RK_Fct):
+@@ -738,7 +753,9 @@ class Fct_to_storage(RK_Fct):
          )
          w = self.storage.get_val(self.pnode.param_name)
          if self.create_tensor:
@@ -335,7 +361,7 @@ index 3476733..59a6d06 100644
              self.storage.add_val(f"cpu_{self.pnode.param_name}", torch.nn.Parameter(x))
  
  
-@@ -818,7 +826,7 @@ class Fct_manager_alloc(RK_Fct):
+@@ -818,7 +835,7 @@ class Fct_manager_alloc(RK_Fct):
              self.storage.add_val(
                  alloc, torch.empty(size, 
                                     device="cpu", 
@@ -344,7 +370,7 @@ index 3476733..59a6d06 100644
                                     dtype=self.storage.manager.dtype)
              )
  
-@@ -1341,7 +1349,7 @@ class Compiler:
+@@ -1341,7 +1358,7 @@ class Compiler:
                      storage=self.storage,
                      device=torch.device("cpu"),
                      alloc_mode="grad",
