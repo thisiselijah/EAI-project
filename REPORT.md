@@ -36,6 +36,8 @@
 | 梯度一致 `PureRockmate-0.5` | — | ❌ CBC | ✅ 268.4 s | ✅ 260.2 s |
 | `test_peak_memory_below_budget` | — | ❌ CBC | ❌ 201.3 MiB | ❌ 201.8 MiB |
 
+再加上 `del_base` 修正（§4.2）後，5 項全部通過（共 868.5 s）。
+
 峰值測試的預算是 PyTorch 峰值的 50%（220.4 × 0.5 = 110.2 MiB）。這只是壓力測試，跟 Pi 的 1 GB 沒有關係。它用 profiler 量單一步的增量，這個量法不可靠（見 §5）。
 
 ## 4. Rockmate 在 CPU 上的記憶體
@@ -54,16 +56,43 @@
 - 原因：Rockmate 用 `.data = torch.empty(0)` 釋放 activation，但 `storage.ld` 裡有 88 個張量資料已經清空、`grad_fn` 還在，圖裡的 saved tensors 仍持有資料。
 - 修正：backward 全部結束後，把 `storage.ld` 裡帶 `grad_fn` 的張量 detach（`8ab7be0`）。梯度測試照樣通過。
 
-### 4.2 單步峰值仍然沒降下來（未解決）
+### 4.2 單步峰值沒降下來（已修正）
 
-| | 單步絕對峰值（mallinfo2） |
-|---|---|
-| PyTorch | 229.9 MiB |
-| Rotor | 208.5 MiB |
-| PureRockmate | 211.5 MiB |
-| Rockmate 模擬 | 103.8 MiB |
+| | 修正前 | 修正後 |
+|---|---|---|
+| PyTorch | 229.9 MiB | 229.9 MiB |
+| Rotor | 208.5 MiB | **114.0 MiB** |
+| PureRockmate | 211.5 MiB | **114.0 MiB** |
+| Rockmate 模擬 | 103.8 MiB | 103.8 MiB |
 
-Rockmate 在 CPU 上實際只省約 9%。原因可以用一個小實驗說明：在計算圖還在的時候，對張量做 `.data = torch.empty(0)`，看記憶體有沒有釋放（torch 2.7.1）：
+單步絕對峰值，用 mallinfo2 量，包含步與步之間常駐的梯度 7.6 MiB。修正後 activation 峰值是 106.4 MiB，跟模擬值差 2.5%，在 110.2 MiB 的預算內，記憶體比 PyTorch 少一半。
+
+**怎麼找到的**（`diag_rk.py`，逐個 op 比對 schedule 模擬的記憶體和 mallinfo2 實測）
+- 前 9 個 op 完全一致。第 9 個 op `Delete(__2_linear data)` 開始，模擬值下降，實測值不變。之後每次刪除 linear 的輸出都一樣。
+- 每個 block 有 4 個 linear 輸出（qkv 9.14、proj 3.05、fc1 12.19、fc2 3.05 MiB），共 27.4 MiB。4 個 block 是 109.7 MiB，正好等於實測和模擬的差距。
+
+**原因：Rockmate 的 `del_base` 刪錯對象**
+- torch 2.7.1 在 CPU 上，3D 輸入的 `aten.linear` 輸出是 2D addmm 結果的 **view**。對 view 做 `.data = empty` 不會釋放 base（實驗：3D 輸入釋放 0 MiB，2D 輸入釋放 9.14 MiB）。
+- Rockmate 對每個輸出存兩個名字：
+  - `_x`：op 產生的張量，有 grad_fn，`_base` 指向 2D 結果；
+  - `x`：detach 後的別名，`_base` 是 None。
+- rkgb 有正確偵測到 `has_attribute__base = True`，也排了 `del_base`，但 `del_base` 作用在 `x` 上。`x._base` 是 None，所以直接 return，2D 結果一直沒被釋放。
+- 修正：`del_base` 先看 `x`，沒有 base 就改看 `_x`。改在 `rockmate/src/rockmate/compiler.py` 的 `Fct_del.del_base`，已更新到 `patches/rockmate-cpu.patch`。
+- GPU 上 linear 的輸出通常不是 view，所以原版 Rockmate 沒碰到這個問題。
+
+**pack hook 的檢查**
+
+另外檢查了 forward 時 autograd 存的張量：
+- Rockmate 接手管理的有 134.3 MiB。
+- 沒接手的有兩類：
+  - matmul 內部的複本 24.5 MiB；
+  - softmax 輸出、layer_norm 輸入等別名 15.4 MiB。
+
+這些都不是峰值差距的主因：修正後模擬和實測已經一致。
+
+**修正前的推測（保留作記錄）**
+
+下面是修正前做的小實驗：在計算圖還在的時候，對張量做 `.data = torch.empty(0)`，看記憶體有沒有釋放（torch 2.7.1）。
 
 | op | autograd 存的是 | 清空輸入的 `.data` | 清空輸出的 `.data` |
 |---|---|---|---|
@@ -71,7 +100,9 @@ Rockmate 在 CPU 上實際只省約 9%。原因可以用一個小實驗說明：
 | exp、softmax | **輸出** | ✅ | ❌ 不釋放 |
 | matmul，輸入是 view | **view** | ❌ 不釋放 | — |
 
-softmax 存的是輸出，attention 裡的 q/k/v 是 view，這兩種情況 `.data =` 都釋放不了。這是 autograd 本身的行為，不是 2.7.1 特有的。rkgb 應該有處理這些情況的機制，但在 CPU 上沒有生效。另外，rkgb 建構時用 profiler 量每個 op 的記憶體，再交給求解器排程（§5），排程本身可能也因此不準（未驗證）。
+當時推測原因是 softmax 的輸出和 q/k/v 的 view 被 autograd 留住，以及 rkgb 用 profiler 量的 op 記憶體不準。逐 op 比對後發現都不是主因：
+- Rockmate 用 `saved_tensors_hooks` 接手了 autograd 存的大部分張量；
+- profiler 量的 op 記憶體也夠準，修正後模擬和實測只差 2.5%。
 
 ## 5. 記憶體量測方法：profiler 改成 mallinfo2
 
@@ -94,9 +125,9 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 | checkpoint 1/4 | 173.7 MiB | — | — |
 | checkpoint 2/4 | 124.8 MiB | — | — |
 | checkpoint 3/4、4/4 | 76.0 MiB | 20.3 MiB | 3105 ms（1.15 倍） |
-| Rotor | 200.9 MiB | 7.6 MiB | 3312 ms（1.23 倍） |
+| Rotor（`del_base` 修正前） | 200.9 MiB | 7.6 MiB | 3312 ms（1.23 倍） |
 
-在 Pi 上，checkpoint 能把峰值壓到 110.2 MiB 的預算內，Rockmate 不行。
+這張表是在 `del_base` 修正（§4.2）之前量的。修正後，Rotor 的峰值以常駐記憶體為基準約 106.4 MiB，也能壓在 110.2 MiB 的預算內；時間倍率還沒重新量。
 
 ## 7. Learn mode 的記憶體（不做 remat）
 
@@ -136,9 +167,10 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 ## 9. 結論與後續
 
 - **策略改成移植 Rockmate，對齊 base paper。** 作者在 Pi 上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
-- **Rockmate 在 CPU 上還缺的：**
-  - rkgb 的 CPU op 記憶體量測：改用 mallinfo2。
-  - 讓 autograd 存的輸出和 view 也交給 Rockmate 管理（§4.2）。
-  - 用 mallinfo2 驗證實測峰值和模擬值一致。
+- **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過。
+- **Rockmate 接下來要做的：**
+  - 在 Pi 上量修正後的時間倍率和求解時間。時間數據等裝了風扇再正式量。
+  - 套到 Learn mode（AutoFormer-S，ℓ = 9、6），看能不能壓進 1 GB 的每步預算。
+  - 原本推測要改 rkgb 的 CPU op 記憶體量測、讓 autograd 存的張量也交給 Rockmate 管理，目前看來不需要；大模型上如果模擬和實測又出現差距再處理。
 - **Pi 目前沒有風扇**，時間數據都只能算暫定；記憶體數據不受影響。
 - 待辦清單見 `TODO.md` 的「Rockmate CPU 移植」。
