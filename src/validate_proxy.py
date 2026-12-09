@@ -35,7 +35,7 @@ import torch
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "autoformer_cl"))
-from src.cl import LatentReplay, LearnConfig, pick_device, run_stream  # noqa: E402
+from src.cl import TRAIN_FIX, LatentReplay, LearnConfig, pick_device, run_stream  # noqa: E402
 from utils.nas import CUTS, OFFICIAL, Genome, Search, SearchConfig  # noqa: E402
 
 FULL_DIR = os.path.join(ROOT, "output", "proxy", "full")
@@ -73,7 +73,9 @@ def load_full(g: Genome) -> Optional[dict]:
     p = full_path(g)
     if os.path.exists(p):
         with open(p) as f:
-            return json.load(f)
+            d = json.load(f)
+        if d.get("train_fix") == TRAIN_FIX:  # 舊版（MPS LayerNorm bug）的結果不算
+            return d
     return None
 
 
@@ -89,7 +91,7 @@ def import_existing(cfg: LearnConfig, seed: int = 0, log=print) -> int:
         with open(path) as f:
             d = json.load(f)
         a = d.get("args", {})
-        same = (a.get("subnet") is None and a.get("batches") is None and not a.get("full_test")
+        same = (d.get("train_fix") == TRAIN_FIX and a.get("subnet") is None and a.get("batches") is None and not a.get("full_test")
                 and a.get("run", 0) == 0 and a.get("seed", 0) == seed and a.get("scenario") == "NIC_v2_391"
                 and math.isclose(a.get("lr", -1), cfg.lr) and a.get("replay") == cfg.replay
                 and a.get("buffer") == cfg.buffer and a.get("init_epochs") == cfg.init_epochs)
@@ -109,7 +111,7 @@ def save_full(g: Genome, summary: dict, total_s: float, source: str = "validate_
     os.makedirs(FULL_DIR, exist_ok=True)
     with open(full_path(g), "w") as f:
         json.dump({"key": g.key(), "genome": g.to_dict(), "summary": summary, "total_s": total_s,
-                   "source": source}, f, ensure_ascii=False, indent=1)
+                   "source": source, "train_fix": TRAIN_FIX}, f, ensure_ascii=False, indent=1)
 
 
 def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print) -> dict:

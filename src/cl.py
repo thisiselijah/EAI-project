@@ -48,6 +48,9 @@ sys.path.insert(0, os.path.join(ROOT, "autoformer_cl"))
 from vit_subnet import SubnetViT, load_subnet  # noqa: E402
 
 NUM_CLASSES = 50
+# 訓練程式版本：1 = 修正 MPS LayerNorm 梯度 bug 之後（見 LatentReplay._train）。
+# 舊版本在 MPS 上的 replay 結果都不可信；結果檔記錄這個值，快取只重用同版本的結果
+TRAIN_FIX = 1
 
 
 def pick_device(name: str = "auto") -> torch.device:
@@ -164,7 +167,12 @@ class LatentReplay:
             perm = torch.randperm(len(y), generator=self.gen).to(z.device)
             for i in range(0, len(y), self.cfg.batch):
                 idx = perm[i : i + self.cfg.batch]
-                loss = F.cross_entropy(self.net.forward_plastic(z[idx], self.cut), y[idx])
+                zb = z[idx]
+                if zb.device.type == "mps":
+                    # PyTorch 2.7 MPS bug：LayerNorm 的輸入不需要梯度時，weight / bias 的梯度是錯的
+                    # （相對誤差約 1；CPU、CUDA 沒有這個問題）。讓 latent 需要梯度就會走正確的 kernel
+                    zb = zb.detach().requires_grad_()
+                loss = F.cross_entropy(self.net.forward_plastic(zb, self.cut), y[idx])
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
                 self.opt.step()
@@ -536,7 +544,7 @@ def main():
     os.makedirs(args.out_dir, exist_ok=True)
     path = os.path.join(args.out_dir, time.strftime("%Y%m%d-%H%M%S") + f"_{args.method}.json")
     with open(path, "w") as f:
-        json.dump({"args": vars(args), "device": str(device), **res.to_dict()}, f, ensure_ascii=False, indent=1)
+        json.dump({"args": vars(args), "device": str(device), "train_fix": TRAIN_FIX, **res.to_dict()}, f, ensure_ascii=False, indent=1)
     print(f"結果：{path}")
 
 

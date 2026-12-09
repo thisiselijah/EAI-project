@@ -46,7 +46,7 @@ import torch
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "autoformer_cl"))
-from src.cl import LatentReplay, LearnConfig, pick_device  # noqa: E402
+from src.cl import TRAIN_FIX, LatentReplay, LearnConfig, pick_device  # noqa: E402
 from utils.nas import CUTS, OFFICIAL, Genome  # noqa: E402
 
 GiB = 2**30
@@ -65,7 +65,7 @@ class ProxyConfig:
 
     def key(self, learn: LearnConfig) -> str:
         """代理設定 + Learn mode 設定的雜湊；結果快取用它區分不同設定"""
-        s = json.dumps({**asdict(self), **asdict(learn)}, sort_keys=True)
+        s = json.dumps({**asdict(self), **asdict(learn), "train_fix": TRAIN_FIX}, sort_keys=True)
         return hashlib.sha256(s.encode()).hexdigest()[:12]
 
 
