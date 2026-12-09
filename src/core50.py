@@ -45,7 +45,8 @@ from typing import Iterable, List, NamedTuple, Optional, Sequence, Tuple
 import numpy as np
 import torch
 
-ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "core50")
+# 環境變數 CORE50_ROOT 可以改資料位置（例如叢集上解壓到節點本機的 $TMPDIR，比共享檔案系統讀小檔快）
+ROOT = os.environ.get("CORE50_ROOT") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "core50")
 IMG_DIR = "core50_128x128"
 FILELISTS = "filelists_NICv2"
 
