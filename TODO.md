@@ -18,9 +18,9 @@
   3. 新 latent 加上從 buffer 抽的 300 筆舊 latent，一起訓練上層：mini-batch 128、2 epochs。
   4. buffer 用 reservoir sampling 更新，容量 1500 筆，FP32 約 150 MB。
 - **remat：** 用 block 層級的 `torch.utils.checkpoint`，只在超出預算時才開：可訓練段的前 k 個 block 只存輸入、反向時重算，取最小的 k 讓記憶體壓進預算（`SubnetViT.set_checkpoint(k)`、`utils.remat`）。
-  - **決定（2026-12-08）：** 先用 checkpoint 做，Rockmate 暫緩、後面再說。理由和影響見「remat：Rockmate 對 checkpoint」。
-  - 和 base paper 不一致：論文用作者自己改寫的 CPU 版 Rockmate（程式已遺失）。我們的 CPU 移植目前實測只省約 9%，報告要說明這個差異和理由。
-  - Rockmate 之後修好的話，只拿最終模型和 checkpoint 比較，不放進搜尋流程。
+  - **決定（2026-12-08，2026-12-10 確認）：** NAS 用 checkpoint。Rockmate 在 CPU 上的記憶體問題 12-08 已修好（測試模型峰值 208.5 → 114.0 MiB，和模擬差 2.5%），但還沒在 Learn mode（AutoFormer-S）上驗證、時間倍率也還沒量；NAS 需要可預測的成本，所以先不換。理由見「remat：Rockmate 對 checkpoint」。
+  - 和 base paper 的差異：論文用作者自己改寫的 CPU 版 Rockmate（程式已遺失）。NAS 用 checkpoint 這點報告要說明理由。
+  - Rockmate 在 Learn mode 驗證完之後，拿最終模型和 checkpoint 比較（記憶體、時間），不放進搜尋流程。
 - **省電模式：** 只更新 SLDA 分類頭，不做 backprop。
 - **Recognize mode：** 凍結層的前向結果可以和 Learn mode 共用。
 
@@ -73,17 +73,20 @@
 
 | 週 | 交付物 | 驗收標準 |
 |---|---|---|
-| W1–2（M1） | Pi 4 環境（64 位元 OS、PyTorch CPU、memory cgroup、remat 實測）；任意子網路匯出成獨立 ViT；成本模型（block 時間查找表、記憶體公式，用約 10 個子網路在 Pi 上校正）；校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2] | checkpoint 在 Pi 上的實測峰值壓在預算內（Rockmate 暫緩，原本的「和模擬峰值誤差 ≤ 15%」不再是 M1 的驗收條件）；成本模型在沒用來校正的子網路上，記憶體和時間誤差 ≤ 15% |
+| W1–2（M1） | Pi 4 環境（64 位元 OS、PyTorch CPU、memory cgroup、remat 實測）；任意子網路匯出成獨立 ViT；成本模型（block 時間查找表、記憶體公式，用約 10 個子網路在 Pi 上校正）；校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2] | checkpoint 在 Pi 上的實測峰值壓在預算內（NAS 用 checkpoint，原本的「Rockmate 和模擬峰值誤差 ≤ 15%」不再是 M1 的驗收條件；Rockmate 在測試模型上已做到 2.5%）；成本模型在沒用來校正的子網路上，記憶體和時間誤差 ≤ 15% |
 | W3–4（M2） | 代理準確率流程和排名相關性驗證；跑完演化 NAS、產出 Pareto 前緣；前幾名在 Pi 上實測並在 Colab 跑 3 個 seed；在 Pi 上端到端跑通 latent replay + remat | 選出的設定在 cgroup 1 GB 下跑得動，Learn mode 一次 ≤ 1 分鐘；Acc/T 優於固定 backbone 列舉的最佳者；比 SLDA 的差距 > 2σ |
 | W5–6（M3） | Demo（Recognize → 新物件 → Learn → 再辨識，介面顯示時間和記憶體）；NICv2 的準確度和遺忘曲線；NAS 對照組的取捨圖（仿 base paper Fig. 4） | Demo 能現場跑；曲線和 Colab 的結果一致 |
 | W7–8（stretch） | $\ell$ 的範圍擴大；INT8 buffer 和凍結層、latent 壓縮、能耗量測；如果拿到 FLORA supernet，換成低秩搜尋空間再跑一次 | MVP 完成後才開始 |
+
+**報告**：樹莓派上的記憶體與 remat 量測見 `REPORT.md`（teenSpirit）；NAS 這條線（資料、持續學習、代理、記憶體公式、遇到的問題和結論）見 `REPORT-nas.md`。
 
 **目前策略（2026-12-08 更新）**
 
 已做的決定：
 - **第 0 批只訓練第 $\ell+1..L$ 層**：凍結層一律是 ImageNet 權重，latent 可以快取，做得最快（見「切層」）。
 - **時間限制改成 $T_{learn}$ ≤ 60 s**，取代 base paper 的 $T_{limit}$（見「NAS」）。
-- **remat 先用 checkpoint 做，Rockmate 暫緩、後面再說**：NAS 成本模型、remat 倍率、Pi 實測都以 checkpoint 為準（見下方「remat：Rockmate 對 checkpoint」）。
+- **NAS 的 remat 用 checkpoint**：NAS 成本模型、remat 倍率、Pi 實測都以 checkpoint 為準；Rockmate 由 teenSpirit 繼續驗證，之後用最終模型比較（見下方「remat：Rockmate 對 checkpoint」）。
+  - **2026-12-10 確認：NAS 這邊繼續用 checkpoint。** teenSpirit 的 `REPORT.md`（12-08）已修好 Rockmate 在 CPU 上的記憶體問題（`del_base` 刪錯對象；測試模型峰值 208.5 → 114.0 MiB，和模擬差 2.5%，`test_cpu.py` 5 項全過），他那邊的方向是「移植 Rockmate、對齊 base paper，checkpoint 當比較基準」。兩者不衝突：NAS 的成本模型和第 11 項用 checkpoint；Rockmate 在 Learn mode 上驗證完後，拿最終模型比較。要和 teenSpirit 同步這個分工。
 - **分工**：Rockmate CPU 移植由 teenSpirit 負責（分支 `feature/training-on-pi`）；NAS 相關（下表第 2–9 項、M2 / M3 的第 12 項起）由 brain 負責（分支 `feature/nas-search`）。**第 10、11 項（Pi 上的時間量測）交給其他組員（2026-12-09 決定，人選待定）**，第 9 項的 Pi 校正建議一起交接。
 - **在哪裡跑**：寫程式和 NAS 搜尋在 Mac；代理準確率和完整 NICv2 準確率在 GPU（Mac MPS 先試，正式用 Nano5，見下方「Nano5」）；時間和記憶體只在 Pi 上量。準確率和硬體無關，不用在 Pi 上量。
 - **Mac（M1、8 GB）的限制（2026-12-09）**：T / S 可以跑，B-l6 放不進記憶體、一直換頁（代理 7.5 小時、完整實驗 5.5 小時沒跑完）；跑實驗時電腦會變慢。B 和大量完整實驗（多 seed、lr 掃描）放到 Nano5。
@@ -92,7 +95,7 @@
 
 | 順序 | 工作 | 在哪做 | 狀態 / 前置條件 |
 |---|---|---|---|
-| 1 | **Rockmate 移植到 CPU**：現況與待辦見下方「Rockmate CPU 移植」 | Mac + Pi | ⏸ 暫緩（2026-12-08 決定先用 checkpoint；原負責人 teenSpirit） |
+| 1 | **Rockmate 移植到 CPU**：現況與待辦見下方「Rockmate CPU 移植」 | Mac + Pi | 🔧 teenSpirit 進行中（分支 `feature/training-on-pi`）：記憶體問題 12-08 已修好；剩 Learn mode 驗證和時間量測。NAS 不等它，用 checkpoint |
 | 2 | **NAS 骨架**（`utils/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T、Pareto 前緣；成本模型和代理準確率是可替換的介面 | Mac | ✅ 完成，時間限制已改成 $T_{learn}$ ≤ 60 s；成本模型仍是佔位的 `AnalyticCost`；準確率預設改用第 7 項的 CORe50 代理（`--accuracy fake` 保留假的，只測流程） |
 | 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
 | 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | ✅ 完成（2026-12-08），結果見下方「特徵品質檢查結果」 |
@@ -264,20 +267,20 @@
   - **128 下 B 沒有比 S 好**（all50 最後一層都約 78%），T 只低約 4 個百分點、參數只有 1/4。對 Pi 來說小模型比較划算，NAS 應該會偏向 T / S。
   - **要贏的基準**：凍結最後一層 + SLDA 在 all50 約 74–78%（128）。latent replay 至少要明顯高於這個數字，才證明訓練後段有用（對應 M2 的「比 SLDA 的差距 > 2σ」）。
 
-**remat：Rockmate 對 checkpoint（2026-12-08 決定：先用 checkpoint，Rockmate 後面再說）**
+**remat：Rockmate 對 checkpoint（2026-12-08 決定、2026-12-10 確認：NAS 用 checkpoint；Rockmate 驗證完後用最終模型比較）**
 
 | | Rockmate（CPU 移植） | `torch.utils.checkpoint`（以 block 為單位） |
 |---|---|---|
-| 現況 | 梯度正確，但實測峰值 211.5 MiB，模擬 103.8 MiB，差約 2 倍；主因是 softmax 會保留輸出、q/k/v 是 view，`.data =` 釋放不掉 | 已可用：每步峰值 222.6 → 76 MiB，時間約 1.15 倍（`REPORT.md` §8） |
+| 現況 | 梯度正確；**記憶體問題 12-08 已修好**：測試模型峰值 211.5 → 114.0 MiB（PyTorch 229.9），和模擬 103.8 MiB 差 2.5%。主因是 `del_base` 刪錯對象（CPU 上 linear 的輸出是 view，base 沒釋放），不是原本推測的 softmax / view 被 autograd 留住。**還沒做**：Learn mode（AutoFormer-S）上的驗證、修正後的時間倍率 | 已可用：每步峰值 222.6 → 76 MiB，時間約 1.15 倍（`REPORT.md` §8） |
 | 粒度 | 逐個 op 決定要存還是重算，同一預算下時間最省（修好的話） | 只能選要 checkpoint 幾個 block（k = 0…L−ℓ），比較粗 |
-| 成本可預測性 | 要先解 ILP，實測和模擬目前差 2 倍 | 記憶體 ≈ 各 block 的輸入 + 一個 block 重算時的 activation；時間 ≈ 1 + 重算的前向，可直接在 Pi 上校正 |
+| 成本可預測性 | 要先解 ILP；測試模型上實測和模擬差 2.5%，Learn mode 的大模型還沒驗證；每個候選都要解 ILP，不適合放進 NAS 迴圈 | 記憶體 ≈ 各 block 的輸入 + 一個 block 重算時的 activation（第 9 項公式，Pi 實測驗證過）；時間 ≈ 1 + 重算的前向，可直接在 Pi 上校正 |
 | 相依性 | CBC solver、`torch.export`、patch 過的 Rockmate；PureRockmate 在 Pi 上求解約 260–300 s | PyTorch 內建（`use_reentrant=False`），獨立 ViT 直接能用 |
 | 和 base paper 的一致性 | 一致（論文用 CPU 版 Rockmate） | 不一致，報告要說明 |
-| 時程風險 | 高：能不能修好、要多久都不確定 | 低 |
+| 時程風險 | 中：記憶體已修好，Learn mode 上能不能壓進 1 GB、時間多少還不確定 | 低 |
 
 改成 checkpoint 的影響：
 - **影響不大**
-  - 記憶體一樣省得下來；目前 checkpoint 的實測峰值還比 Rockmate 低。
+  - 記憶體一樣省得下來（checkpoint 已在 Pi 的 Learn mode 上實測）。Rockmate 修好後，同一預算下時間可能比較省，這要等它在 Learn mode 上量完才知道。
   - 只訓練 ℓ 以後的 2–7 個 block，remat 的選擇空間本來就小，block 粒度和 Rockmate 最佳解的差距有限。
   - 佔位成本模型裡，AutoFormer-B 在所有切層都超出記憶體，看起來卡在權重、optimizer 狀態和 runtime 這些固定開銷，Rockmate 應該也救不了（等第 9、10 項在 Pi 上量完確認）。所以 NAS 選出的結果可能差不多。
   - NAS 程式不用改介面：`CostModel.remat()` 本來就回傳要 checkpoint 幾個 block。
@@ -286,31 +289,33 @@
   - 不用 CBC 和 `torch.export`。
   - teenSpirit 可以把時間放在查找表、記憶體公式和 Pi 實測。
 - **變差**
-  - 和 base paper 不一致，少一個技術亮點；Rockmate 移植改寫成「嘗試過、遇到的限制」。
+  - NAS 的 remat 和 base paper 不一致；Rockmate 改用在最終模型的比較上，仍然是報告的技術亮點（CPU 移植、`del_base` 的修正）。
   - 卡在預算邊緣的候選要多 checkpoint 一整個 block，T 稍微變大、fitness 稍微變低，估計影響在個位數百分比。
 
 做法：
 1. **NAS 現在就以 checkpoint 為準，不再等 Rockmate**：成本模型、第 11 項倍率、Pi 實測都用 checkpoint 做。
-2. **Rockmate 暫緩，後面有時間再修**。修好的話，只拿最終選出的模型做「Rockmate 對 checkpoint」的比較，當報告的加分項，不放進搜尋流程；沒修好就在報告裡寫成限制，附上診斷結果。
-3. **報告的權衡圖**：在 Pi 上用最終模型量一組數字：不做 remat、checkpoint k = 1…全部、Rockmate（有修好才量），畫成記憶體對時間的權衡圖。
+2. **Rockmate 由 teenSpirit 繼續**：記憶體問題已修好（12-08），接著在 Learn mode（AutoFormer-S，ℓ = 9、6）上驗證、量時間倍率。驗證完後拿最終選出的模型做「Rockmate 對 checkpoint」的比較，不放進搜尋流程。
+3. **報告的權衡圖**：在 Pi 上用最終模型量一組數字：不做 remat、checkpoint k = 1…全部、Rockmate，畫成記憶體對時間的權衡圖。
 4. **報告寫清楚和論文的差異和理由**：
-   - Rockmate CPU 版的問題（softmax 輸出、view），實測和模擬差 2 倍；
+   - NAS 用 checkpoint：成本可預測、不用每個候選解 ILP；
+   - Rockmate CPU 移植遇到的問題和修正（`del_base`，見 `REPORT.md` §4.2）；
    - 只訓練後段時 remat 的選擇空間本來就小；
-   - 附上 checkpoint 和 Rockmate 模擬峰值的對照。
+   - 附上 checkpoint 和 Rockmate 在最終模型上的實測對照。
 
-**Rockmate CPU 移植**（⏸ 暫緩，2026-12-08；詳細數據見 `REPORT.md` §2–6。之後恢復時從下面的待辦接著做）
+**Rockmate CPU 移植**（teenSpirit，分支 `feature/training-on-pi`；最新狀況以那邊的 `REPORT.md` 為準，下面是 12-10 依 12-08 版整理的摘要）
 
 - 已完成：
   - CUDA 專用的部分（裝置、stream、event、synchronize、RNG）改成 CPU 版或不做事。
   - ILP 改用系統 CBC（pulp 內建的只有 x86-64 版）。
   - 修正步與步之間留住 activation 的問題（backward 後把 `storage.ld` 的張量 detach）。
   - 在 Pi 上梯度和 PyTorch 一致，PureRotor 和 PureRockmate 都是。
-- 問題：峰值只降約 9%。測試模型在預算 110.2 MiB 下，PyTorch 229.9 MiB、PureRockmate 211.5 MiB，但模擬峰值是 103.8 MiB。原本 Mac 上「實測 104 MiB」的結果是用 profiler 量單一步得到的，不可靠，作廢。
+  - **單步峰值的問題已修正（12-08，`REPORT.md` §4.2）**：逐個 op 比對模擬和 mallinfo2，發現主因是 `del_base` 刪錯對象（torch 2.7.1 在 CPU 上，3D 輸入的 linear 輸出是 2D 結果的 view，`del_base` 作用在沒有 base 的別名上，2D 結果一直沒釋放）。修正後測試模型峰值 208.5 / 211.5 → 114.0 MiB（PyTorch 229.9），和模擬 103.8 MiB 差 2.5%，`test_cpu.py` 5 項全過；修正已更新到 `patches/rockmate-cpu.patch`。
+- 修正前的紀錄（已過時）：峰值只降約 9%，當時推測是 softmax 輸出和 q/k/v view 被 autograd 留住、rkgb 的 op 記憶體量不準；逐 op 比對後確認都不是主因。原本 Mac 上「實測 104 MiB」是用 profiler 量單一步得到的，不可靠，作廢。
 - 待辦（依序）：
-  - [ ] **診斷**：在測試模型上逐個 op 比對 rkgb 預測的記憶體和 mallinfo2 實測值，並列出 `saved_tensors_hooks` 的 pack 沒有對上、被 autograd 留住的張量（例如 softmax 的輸出、q/k/v 這類 view）。確認主因是下面哪一項。
-  - [ ] **rkgb 的 CPU 記憶體量測**：`MemoryTrackerCPU` 原本用 RSS（rkgb 自己註明不能用），patch 改成 profiler，兩者都不準。改用 mallinfo2，讓求解器拿到正確的 op 記憶體。
-  - [ ] **釋放 autograd 存的張量**：修正 pack hook 的比對方式（例如比 storage 而不只比 `data_ptr`），讓存下來的輸出和 view 也交給 Rockmate 管理，`.data = empty` 才釋放得掉。
-  - [ ] **驗證**：`test_cpu.py` 的峰值測試改用 mallinfo2；在 Pi 上實測峰值壓在預算內，且和模擬值誤差 ≤ 15%；記錄時間倍率和求解時間。
+  - [x] **診斷**：逐個 op 比對 rkgb 預測和 mallinfo2 實測 → 主因是 `del_base` 刪錯對象（12-08）。
+  - [x] ~~rkgb 的 CPU 記憶體量測改用 mallinfo2~~、~~釋放 autograd 存的張量~~：修正後模擬和實測已一致，目前看來不需要；大模型上又出現差距再處理。
+  - [x] **驗證（記憶體）**：測試模型峰值壓在預算內、和模擬差 2.5%，`test_cpu.py` 5 項全過。
+  - [ ] **驗證（時間）**：修正後的時間倍率和求解時間（裝了風扇再正式量）。
   - [ ] **Learn mode 實測**：AutoFormer-S 在 $\ell$ = 9、6 時，用 Rockmate 壓進 1 GB 預算，和 checkpoint 的結果比較（`REPORT.md` §8）。
 
 **Pi 4 上的第一輪測試（M1：環境和 Rockmate 驗證）**
@@ -331,7 +336,7 @@
   - [x] PyTorch 能跑：`uv run python -c "import torch; x=torch.randn(512,512); print(torch.__version__, (x@x).sum())"`。出現 `Illegal instruction` 就要換較舊的 torch（Pi 4 是 ARMv8.0）。
   - [ ] 從 Mac 傳權重：`scp weights/*.pth <pi>:~/EAI-project/weights/`
 - [ ] **2. Rockmate 正確性**：`uv run python -m pytest rockmate/test/test_cpu.py -s`
-  - [ ] 5 項測試全過（梯度和 PyTorch 一致、峰值壓在預算內）。目前 4 項通過，峰值測試失敗（201.8 MiB，預算 110.2 MiB），要等「Rockmate CPU 移植」修好。
+  - [x] 5 項測試全過（梯度和 PyTorch 一致、峰值壓在預算內）：`del_base` 修正後全過（teenSpirit，12-08，`REPORT.md` §3、§4.2）。
   - [x] 記下每項測試的時間（主要是求解時間）：PureRotor 約 41 秒，PureRockmate 約 260–300 秒（`REPORT.md` §3）。
   - [x] PureRockmate 需要 CBC 求解器；pulp 內建的版本不一定有 ARM 版，缺的話 `sudo apt install coinor-cbc`。預設的 PureRotor 不需要。（pulp 內建的確實只有 x86-64 版，已裝系統 CBC。）
 - [ ] **3. remat 實測**：`uv run python -m utils.remat --budget-ratio 0.5`
@@ -360,7 +365,7 @@
   - 評估順序：先用公式估 M（超過 1 GB 試 checkpoint，仍放不下就淘汰）、再估 $T_{learn}$（> 60 s 淘汰），通過的才跑代理。所以放不進 1 GB 的候選（目前 B 全部、S 全部）不會在 Mac 上訓練，Mac 跑 NAS 的瓶頸是時間不是記憶體。
   - 官方 AutoFormer-T 有幾層 mlp ratio 是 3.0，不在 tiny 的搜尋空間裡，只當初始族群，子代要完全符合搜尋空間。
   - 時間限制已改成 $T_{learn}$ ≤ 60 s（`LearnMode`，`--learn-limit` 可調），不再用 DeiT-S 的 $T_{limit}$。
-  - remat 用 checkpoint（2026-12-08 決定，Rockmate 暫緩）；`AnalyticCost.remat()` 的「前 k 個 block」和 `SubnetViT.set_checkpoint(k)` 同一個定義。
+  - remat 用 checkpoint（2026-12-08 決定、12-10 確認；Rockmate 之後只用在最終模型的比較）；`AnalyticCost.remat()` 的「前 k 個 block」和 `SubnetViT.set_checkpoint(k)` 同一個定義。
 - `src/core50.py`：CORe50（128×128）和 NICv2 批次清單的讀取（分支 `feature/nas-search`）。`--check` 檢查檔案並列出統計。
   - NICv2-391 run0 實測：第 0 批 2999 張（10 個物件，每類 1 個）；第 1–390 批每批 293–300 張，都是「一個物件在一個 session」的連續影格，其中 40 批帶來新物件，其餘是看過的物件換 session；測試集是 session 3、7、10 共 44972 張，另有精簡版 2249 張。
   - 標籤是物件 0–49（50 類），不是 10 個大類。
@@ -376,10 +381,10 @@
 - **成本模型的準確度：** block 加總會忽略 runtime 開銷和快取效應，所以最終候選一定要上 Pi 實測。
 - **代理準確率的可靠度：** 第 8 項 τ = 0.71（8 個候選，T / S），可以用；但 1 個 seed 分不開完整實驗差 1 個百分點內的候選。要更準就試 2 個 seed、第 0 批不降採樣或更多批（見「驗證代理」）。
 - **MPS 的數值問題：** PyTorch 2.7.1 MPS 的 LayerNorm 梯度 bug 已繞過（`TRAIN_FIX`），但 Mac 的 MPS 可能還有別的問題；正式的準確率數字以 Nano5（CUDA）為準，同一份比較不要混用 Mac 和 Nano5 的結果。
-- **Rockmate 的 CPU 版：** 在 Pi 上能跑、梯度正確，但還省不了記憶體（見「Rockmate CPU 移植」）。base paper 作者的 CPU 版已經遺失，只能自己修；目前決定先用 checkpoint（2026-12-08），和論文的設定不一致，報告要說明。
+- **Rockmate 的 CPU 版：** 在 Pi 上能跑、梯度正確，記憶體問題 12-08 已修好（測試模型和模擬差 2.5%）；還沒在 Learn mode 的大模型上驗證，時間倍率也還沒量（見「Rockmate CPU 移植」）。base paper 作者的 CPU 版已經遺失，只能自己修。NAS 用 checkpoint（2026-12-08 決定、12-10 確認），和論文的設定不一致，報告要說明。
   - 修改只在子模組的工作目錄裡（分支 `cpu-support`，未 commit）。別人 clone 或在 Pi 上要先 `git -C rockmate apply ../patches/rockmate-cpu.patch`，或改用 fork。
   - 只支援不做 offload 的 solver（`PureRockmate`、`PureCheckmate`、`Hiremate`）；`Offmate` 在 CPU 上沒有意義，會直接報錯。
-  - 求解時間（Mac，2 個 DeiT-S block、batch 64）：`PureRotor` 約 20 秒、`PureRockmate`（ILP）約 4 分鐘，Pi 4 會更久。`utils/remat.py` 預設用 `PureRotor`。（暫緩）之後若恢復，只對最終模型跑 Rockmate；必要時用 `save_sched_to_local` 把排程存起來重複使用。
+  - 求解時間（Mac，2 個 DeiT-S block、batch 64）：`PureRotor` 約 20 秒、`PureRockmate`（ILP）約 4 分鐘，Pi 4 會更久。`utils/remat.py` 預設用 `PureRotor`。只對最終模型跑 Rockmate；必要時用 `save_sched_to_local` 把排程存起來重複使用。
 - **AutoFormer 不能直接交給 Rockmate（已確認）：** super 模組在 `set_sample_config` 時把切好的權重存成一般屬性，`torch.export` 把它們當成常數抽出去，梯度也不會流回參數。必須先匯出成獨立的 ViT（近期工作第 2 項）。
 - **AutoFormer 在 128×128 的準確率：** 官方數字是 224 輸入。CORe50 上的特徵品質檢查（2026-12-08）顯示 128 比 224 平均低約 5 個百分點（all50，最後一層），可以接受，不另外驗 ImageNet val。
 - **supernet 的搜尋範圍：** 官方 supernet 的範圍比 base paper 窄（論文 Table 3 是自己擴大範圍、訓練 700 epochs），取捨曲線會比較短，用三個 supernet 合併補救。
