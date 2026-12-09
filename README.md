@@ -108,8 +108,6 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 | `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、記憶體公式（`memory`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
 | `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（暫緩，remat 主線改用 checkpoint） |
-| `FLORA/` | 子模組：FLORA 低秩 supernet（目前**未使用**，保留作參考） |
-| `flora_supernet_twcc/` | 在國網 Nano5 訓練 FLORA supernet 的腳本（目前**擱置**，改用 AutoFormer 官方權重） |
 
 
 

@@ -76,7 +76,7 @@
 | W1–2（M1） | Pi 4 環境（64 位元 OS、PyTorch CPU、memory cgroup、remat 實測）；任意子網路匯出成獨立 ViT；成本模型（block 時間查找表、記憶體公式，用約 10 個子網路在 Pi 上校正）；校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2] | checkpoint 在 Pi 上的實測峰值壓在預算內（NAS 用 checkpoint，原本的「Rockmate 和模擬峰值誤差 ≤ 15%」不再是 M1 的驗收條件；Rockmate 在測試模型上已做到 2.5%）；成本模型在沒用來校正的子網路上，記憶體和時間誤差 ≤ 15% |
 | W3–4（M2） | 代理準確率流程和排名相關性驗證；跑完演化 NAS、產出 Pareto 前緣；前幾名在 Pi 上實測並在 Colab 跑 3 個 seed；在 Pi 上端到端跑通 latent replay + remat | 選出的設定在 cgroup 1 GB 下跑得動，Learn mode 一次 ≤ 1 分鐘；Acc/T 優於固定 backbone 列舉的最佳者；比 SLDA 的差距 > 2σ |
 | W5–6（M3） | Demo（Recognize → 新物件 → Learn → 再辨識，介面顯示時間和記憶體）；NICv2 的準確度和遺忘曲線；NAS 對照組的取捨圖（仿 base paper Fig. 4） | Demo 能現場跑；曲線和 Colab 的結果一致 |
-| W7–8（stretch） | $\ell$ 的範圍擴大；INT8 buffer 和凍結層、latent 壓縮、能耗量測；如果拿到 FLORA supernet，換成低秩搜尋空間再跑一次 | MVP 完成後才開始 |
+| W7–8（stretch） | $\ell$ 的範圍擴大；INT8 buffer 和凍結層、latent 壓縮、能耗量測 | MVP 完成後才開始 |
 
 **報告**：樹莓派上的記憶體與 remat 量測見 `REPORT.md`（teenSpirit）；NAS 這條線（資料、持續學習、代理、記憶體公式、遇到的問題和結論）見 `REPORT-nas.md`。
 
