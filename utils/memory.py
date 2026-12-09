@@ -116,6 +116,8 @@ class MemoryModel:
     runtime_bytes: int = 245 * MiB  # Pi 實測 211–245 MiB，取高的
     frag_a: float = 130.3 * MiB  # `--fit-pi` 用 REPORT.md 的 5 個點擬合
     frag_b: float = 0.123
+    buffer_fp16: bool = False  # 第 12 項：buffer 存 FP16
+    concat: bool = True  # 第 12 項：False = 新舊 latent 不另外合併成一個大張量
 
     def breakdown(self, g, k: int = 0) -> Dict[str, float]:
         """g：utils.nas.Genome；k：checkpoint 幾個 block"""
@@ -129,10 +131,10 @@ class MemoryModel:
             "runtime": self.runtime_bytes,
             "frozen_weights": 4 * frozen_params(g),
             "plastic_resident": 3 * 4 * plastic_params(g),
-            "buffer": self.buffer_size * latent,
-            # 新影格（uint8 + FP32）、新 latent、抽出的舊 latent、合併後的訓練集
+            "buffer": self.buffer_size * latent // (2 if self.buffer_fp16 else 1),
+            # 新影格（uint8 + FP32）、新 latent、抽出的舊 latent（不論 buffer 精度都算 FP32 的上限）、合併後的訓練集
             "learn_data": self.new_images * 3 * self.img_size**2 * 5
-                          + latent * (self.new_images + self.replay) * 2,
+                          + latent * (self.new_images + self.replay) * (2 if self.concat else 1),
             "step_peak": peak,
             "fragmentation": self.frag_a + self.frag_b * peak,
         }

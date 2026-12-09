@@ -65,7 +65,7 @@ class ProxyConfig:
 
     def key(self, learn: LearnConfig) -> str:
         """代理設定 + Learn mode 設定的雜湊；結果快取用它區分不同設定"""
-        s = json.dumps({**asdict(self), **asdict(learn), "train_fix": TRAIN_FIX}, sort_keys=True)
+        s = json.dumps({**asdict(self), **learn.key_dict(), "train_fix": TRAIN_FIX}, sort_keys=True)
         return hashlib.sha256(s.encode()).hexdigest()[:12]
 
 

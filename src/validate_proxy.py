@@ -94,7 +94,9 @@ def import_existing(cfg: LearnConfig, seed: int = 0, log=print) -> int:
         same = (d.get("train_fix") == TRAIN_FIX and a.get("subnet") is None and a.get("batches") is None and not a.get("full_test")
                 and a.get("run", 0) == 0 and a.get("seed", 0) == seed and a.get("scenario") == "NIC_v2_391"
                 and math.isclose(a.get("lr", -1), cfg.lr) and a.get("replay") == cfg.replay
-                and a.get("buffer") == cfg.buffer and a.get("init_epochs") == cfg.init_epochs)
+                and a.get("buffer") == cfg.buffer and a.get("init_epochs") == cfg.init_epochs
+                and a.get("batch", 128) == cfg.batch and a.get("buffer_fp16", False) == cfg.buffer_fp16
+                and (not a.get("no_concat", False)) == cfg.concat)
         if not same:
             continue
         name = "AutoFormer-" + (a.get("official") or "S")

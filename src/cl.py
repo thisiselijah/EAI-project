@@ -82,6 +82,17 @@ class LearnConfig:
     weight_decay: float = 0.0
     init_epochs: int = 4  # 第 0 批訓練幾個 epoch
     init_keep: float = 1.0  # 第 0 批留多少影格
+    # 第 12 項：省記憶體的選項（預設是原本的做法）
+    buffer_fp16: bool = False  # buffer 存 FP16（記憶體減半），訓練時每個 mini-batch 才轉回 FP32
+    concat: bool = True  # False：新 latent 和抽出的舊 latent 不合併成一個大張量，每個 mini-batch 才組
+
+    def key_dict(self) -> dict:
+        """給結果快取用的設定；第 12 項的選項是預設值時不放進去，舊的快取鍵不變"""
+        d = asdict(self)
+        for k in ("buffer_fp16", "concat"):
+            if d[k] == getattr(LearnConfig, k):
+                del d[k]
+        return d
 
 
 # =====================================================================
@@ -149,7 +160,8 @@ class LatentReplay:
         self.params = net.freeze_until(cut)
         self.opt = torch.optim.SGD(self.params, lr=cfg.lr, momentum=cfg.momentum, weight_decay=cfg.weight_decay)
         shape = (net.pos_embed.shape[1], net.config["embed_dim"])
-        self.buffer = ReservoirBuffer(cfg.buffer, shape, device=device, seed=seed) if cfg.replay > 0 else None
+        dtype = torch.float16 if cfg.buffer_fp16 else torch.float32
+        self.buffer = ReservoirBuffer(cfg.buffer, shape, device=device, dtype=dtype, seed=seed) if cfg.replay > 0 else None
         self.gen = torch.Generator().manual_seed(seed)
         self.steps = 0
 
@@ -159,20 +171,33 @@ class LatentReplay:
         with torch.no_grad():
             return self.net.forward_frozen(x.to(self.device), self.cut)
 
-    def _train(self, z: torch.Tensor, y: torch.Tensor, epochs: int):
+    def _train(self, z, y, epochs: int):
+        """z, y 可以是張量，或 [(z1, y1), (z2, y2)…]（不合併：每個 mini-batch 才從各段取，見 LearnConfig.concat）。
+        兩種寫法用同一個 perm，取到的樣本和順序完全相同"""
+        parts = z if isinstance(z, list) else [(z, y)]
+        sizes = [len(p[1]) for p in parts]
+        starts = torch.tensor([0] + sizes[:-1]).cumsum(0).tolist()
+        n, dev = sum(sizes), parts[0][0].device
         for m in self.net.plastic_modules(self.cut):
             m.train()
         total = 0.0
         for _ in range(epochs):
-            perm = torch.randperm(len(y), generator=self.gen).to(z.device)
-            for i in range(0, len(y), self.cfg.batch):
+            perm = torch.randperm(n, generator=self.gen).to(dev)
+            for i in range(0, n, self.cfg.batch):
                 idx = perm[i : i + self.cfg.batch]
-                zb = z[idx]
+                if len(parts) == 1:
+                    zb, yb = parts[0][0][idx].float(), parts[0][1][idx]
+                else:  # 依 idx 原本的順序從各段取
+                    zb = torch.empty((len(idx), *parts[0][0].shape[1:]), dtype=torch.float32, device=dev)
+                    yb = torch.empty(len(idx), dtype=torch.long, device=dev)
+                    for (zp, yp), s0, sz in zip(parts, starts, sizes):
+                        sel = (idx >= s0) & (idx < s0 + sz)
+                        zb[sel], yb[sel] = zp[idx[sel] - s0].float(), yp[idx[sel] - s0]
                 if zb.device.type == "mps":
                     # PyTorch 2.7 MPS bug：LayerNorm 的輸入不需要梯度時，weight / bias 的梯度是錯的
                     # （相對誤差約 1；CPU、CUDA 沒有這個問題）。讓 latent 需要梯度就會走正確的 kernel
                     zb = zb.detach().requires_grad_()
-                loss = F.cross_entropy(self.net.forward_plastic(zb, self.cut), y[idx])
+                loss = F.cross_entropy(self.net.forward_plastic(zb, self.cut), yb)
                 self.opt.zero_grad(set_to_none=True)
                 loss.backward()
                 self.opt.step()
@@ -190,7 +215,10 @@ class LatentReplay:
         zz, yy = z, y
         if self.buffer is not None and len(self.buffer):
             zr, yr = self.buffer.sample(self.cfg.replay)
-            zz, yy = torch.cat([z, zr]), torch.cat([y, yr])
+            if self.cfg.concat:
+                zz, yy = torch.cat([z, zr.to(z.dtype)]), torch.cat([y, yr])
+            else:
+                zz, yy = [(z, y), (zr, yr)], None
         self._train(zz, yy, self.cfg.epochs)
         if self.buffer is not None:
             self.buffer.add(z, y)
@@ -509,6 +537,9 @@ def main():
     ap.add_argument("--replay", type=int, default=LearnConfig.replay)
     ap.add_argument("--buffer", type=int, default=LearnConfig.buffer)
     ap.add_argument("--init-epochs", type=int, default=LearnConfig.init_epochs)
+    ap.add_argument("--batch", type=int, default=LearnConfig.batch, help="Learn mode 的 mini-batch")
+    ap.add_argument("--buffer-fp16", action="store_true", help="buffer 存 FP16（第 12 項）")
+    ap.add_argument("--no-concat", action="store_true", help="新舊 latent 不合併成大張量（第 12 項）")
     ap.add_argument("--ckpt", type=int, default=0, help="可訓練段前 k 個 block 做 checkpoint")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="auto")
@@ -527,7 +558,8 @@ def main():
     net = build_net(args.subnet, args.official or "S", args.seed)
     assert 0 < args.cut < net.depth, f"ℓ 要介於 1 和 {net.depth - 1}"
     net.set_checkpoint(args.ckpt)
-    cfg = LearnConfig(lr=args.lr, replay=args.replay, buffer=args.buffer, init_epochs=args.init_epochs)
+    cfg = LearnConfig(lr=args.lr, replay=args.replay, buffer=args.buffer, init_epochs=args.init_epochs,
+                      batch=args.batch, buffer_fp16=args.buffer_fp16, concat=not args.no_concat)
     learner = make_learner(args.method, net, args.cut, cfg, device, args.seed)
     sc = NICv2(scenario=args.scenario, run=args.run)
     test = sc.test(reduced=not args.full_test)
