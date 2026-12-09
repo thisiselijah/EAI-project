@@ -5,7 +5,7 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 搜尋子網路和切層 ℓ，目標是 max Acc / T_train，限制 M ≤ 預算（預設 1 GiB）。
 
 每個候選的評估（Algorithm 1，用成本模型估計，不上 Pi）：
-  1. 估 M（Learn mode：第 1..ℓ 層凍結，第 ℓ+1..L 層 + 分類頭可訓練，batch 128）
+  1. 估 M（Learn mode：第 1..ℓ 層凍結，第 ℓ+1..L 層 + 分類頭可訓練，batch 64、buffer FP16、不合併；第 12 項）
   2. M > 預算就套用 remat，重新估 M 和 T_train；remat 也壓不進去就淘汰
   3. Learn mode 學一個新物件的時間 T_learn > 上限（預設 60 s）就淘汰
   4. 剩下的才算代理準確率（最貴的一步），fitness = Acc / T_train
@@ -15,7 +15,7 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 改用專案本身的需求「每個新物件約 1 分鐘內學會」，對所有候選一致，也不用另外量 DeiT-S。
   T_learn = 凍結段前向（新影格）+ 訓練步數 × T_train
   新影格 = 300 張 × 20%（時間降採樣）= 60 張；每次訓練 60 張新 latent + 300 筆舊 latent，
-  mini-batch 128、2 epochs → 2 × ceil(360 / 128) = 6 步
+  mini-batch 64、2 epochs → 2 × ceil(360 / 64) = 12 步（第 12 項之前是 batch 128、6 步）
 
 演化流程照 Cream/AutoFormer/evolution.py：
   初始族群 = 官方 AutoFormer-T / -S / -B（各搭配每個 ℓ）+ 隨機子網路，
@@ -174,7 +174,7 @@ class LearnMode:
     frames: int = 300  # 一個新物件的影格數（NICv2 每批約 300 張）
     keep: float = 0.2  # 時間降採樣只留 20%
     replay: int = 300  # 每次從 buffer 抽的舊 latent
-    batch: int = 128
+    batch: int = 64  # 第 12 項（2026-12-10）：128 → 64
     epochs: int = 2
     limit_s: float = 60.0  # 每個新物件要在這個時間內學會
 
@@ -277,13 +277,13 @@ class AnalyticCost:
       AutoFormer-S ℓ=11 每步 8.7 s（約 20 GFLOPS，§7）、checkpoint 全部 block 約 1.15 倍（§6）。
     """
 
-    batch: int = 128
-    buffer_size: int = 1500  # replay buffer 的 latent 筆數（FP32）
+    batch: int = 64  # 第 12 項（2026-12-10）：128 → 64
+    buffer_size: int = 1500  # replay buffer 的 latent 筆數
     gflops: float = 20.0
     recompute_overhead: float = 0.15  # checkpoint 全部可訓練 block 時多出的時間比例
     memory: "object" = None  # utils.memory.MemoryModel；None = 用 batch / buffer_size 建預設的
-    buffer_fp16: bool = False  # 第 12 項的省記憶體選項，和 src.cl.LearnConfig 同名
-    concat: bool = True
+    buffer_fp16: bool = True  # 第 12 項的省記憶體選項，和 src.cl.LearnConfig 同名
+    concat: bool = False
 
     def __post_init__(self):
         if self.memory is None:
@@ -619,9 +619,11 @@ def main():
     p.add_argument("--s-prob", type=float, default=0.4)
     p.add_argument("--cuts", type=int, nargs="+", default=list(CUTS))
     p.add_argument("--budget-mib", type=float, default=1024, help="記憶體預算（整個 process）")
-    p.add_argument("--batch", type=int, default=128)
-    p.add_argument("--buffer-fp16", action="store_true", help="buffer 存 FP16（第 12 項）")
-    p.add_argument("--no-concat", action="store_true", help="新舊 latent 不合併成大張量（第 12 項）")
+    p.add_argument("--batch", type=int, default=LearnMode.batch, help="Learn mode 的 mini-batch（第 12 項之前是 128）")
+    p.add_argument("--buffer-fp16", action=argparse.BooleanOptionalAction, default=AnalyticCost.buffer_fp16,
+                   help="buffer 存 FP16（第 12 項；舊做法 --no-buffer-fp16）")
+    p.add_argument("--concat", action=argparse.BooleanOptionalAction, default=AnalyticCost.concat,
+                   help="新舊 latent 合併成一個大張量（舊做法；預設 --no-concat）")
     p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
@@ -644,13 +646,13 @@ def main():
 
         pc = ProxyConfig(batches=a.proxy_batches, seed=a.seed)
         lc = LearnConfig(batch=a.batch, init_epochs=pc.init_epochs, init_keep=pc.init_keep,
-                         buffer_fp16=a.buffer_fp16, concat=not a.no_concat)
+                         buffer_fp16=a.buffer_fp16, concat=a.concat)
         accuracy = CORe50Proxy(pc, lc, a.device, results_file=a.proxy_results or None)
-        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（排名還沒用第 8 項驗證）")
+        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（第 8 項驗證 τ = 0.71）")
     else:
         accuracy = FakeAccuracy()
         print("⚠ 時間估計未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
-    ev = Evaluator(AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=not a.no_concat), accuracy, budget, learn)
+    ev = Evaluator(AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat), accuracy, budget, learn)
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
     print(f"時間限制：學一個新物件 ≤ {learn.limit_s:.0f} s（{learn.new_images} 張新影格、每次 {learn.steps} 個訓練步）")

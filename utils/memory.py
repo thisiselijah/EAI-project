@@ -108,7 +108,7 @@ def step_peak_bytes(embed: int, blocks: Sequence, k: int = 0, batch: int = 128, 
 
 @dataclass
 class MemoryModel:
-    batch: int = 128
+    batch: int = 64  # 第 12 項（2026-12-10）：Learn mode 改成 batch 64、FP16 buffer、不合併
     buffer_size: int = 1500
     new_images: int = 60  # Learn mode：300 張 × 20%
     replay: int = 300
@@ -116,8 +116,8 @@ class MemoryModel:
     runtime_bytes: int = 245 * MiB  # Pi 實測 211–245 MiB，取高的
     frag_a: float = 130.3 * MiB  # `--fit-pi` 用 REPORT.md 的 5 個點擬合
     frag_b: float = 0.123
-    buffer_fp16: bool = False  # 第 12 項：buffer 存 FP16
-    concat: bool = True  # 第 12 項：False = 新舊 latent 不另外合併成一個大張量
+    buffer_fp16: bool = True  # buffer 存 FP16
+    concat: bool = False  # False = 新舊 latent 不另外合併成一個大張量
 
     def breakdown(self, g, k: int = 0) -> Dict[str, float]:
         """g：utils.nas.Genome；k：checkpoint 幾個 block"""
@@ -150,11 +150,16 @@ class MemoryModel:
         return None
 
 
+def legacy_model(**kw) -> "MemoryModel":
+    """第 12 項之前的 Learn mode（batch 128、FP32 buffer、合併）：REPORT.md 的 Pi 實測（PI_POINTS）是這個設定"""
+    return MemoryModel(**{"batch": 128, "buffer_fp16": False, "concat": True, **kw})
+
+
 def fit_fragmentation(points=PI_POINTS, model: Optional[MemoryModel] = None):
     """用 Pi 的 (runtime, 訓練步峰值, RSS) 擬合 frag_a + frag_b × peak（最小平方法）"""
     from utils.nas import OFFICIAL, Genome, frozen_params, plastic_params
 
-    m = model or MemoryModel()
+    m = model or legacy_model()
     xs, ys = [], []
     for cut, k, runtime, peak, rss in points:
         g = Genome(cut=cut, **OFFICIAL["AutoFormer-S"])
@@ -294,10 +299,10 @@ def validate(n_random=12, seed=0, batch=128, log=print):
 
 
 def pi_check(model: Optional[MemoryModel] = None, log=print):
-    """公式 vs REPORT.md §7–8 的 Pi 實測（訓練步峰值和整個 process 的 RSS）"""
+    """公式 vs REPORT.md §7–8 的 Pi 實測（訓練步峰值和整個 process 的 RSS；當時是 batch 128、FP32 buffer）"""
     from utils.nas import OFFICIAL, Genome
 
-    m = model or MemoryModel()
+    m = model or legacy_model()
     for cut, k, runtime, peak, rss in PI_POINTS:
         g = Genome(cut=cut, **OFFICIAL["AutoFormer-S"])
         b = m.breakdown(g, k)
@@ -341,17 +346,26 @@ def _child(genome_json: str, k: int, steps: int, model: MemoryModel):
     plastic.set_checkpoint(k)
     opt = torch.optim.SGD(plastic.parameters(), lr=0.01, momentum=0.9)
     n = N_TOKENS
-    buffer = torch.randn(model.buffer_size, n, g.embed)
+    buffer = torch.randn(model.buffer_size, n, g.embed, dtype=torch.float16 if model.buffer_fp16 else torch.float32)
     imgs = torch.randint(0, 255, (model.new_images, 3, model.img_size, model.img_size), dtype=torch.uint8)
     t0 = time.time()
     with torch.no_grad():
         z_new = frozen(imgs.float() / 255)
     idx = torch.randperm(model.buffer_size)[: model.replay]
-    z = torch.cat([z_new, buffer[idx]])
-    y = torch.randint(0, 50, (len(z),))
+    z_old = buffer[idx]
+    if model.concat:  # 舊做法：合併成一個大張量
+        z_all = torch.cat([z_new, z_old.float()])
+    n_all = len(z_new) + len(z_old)
+    y = torch.randint(0, 50, (n_all,))
     for s in range(steps):
-        i = torch.randperm(len(z))[: model.batch]
-        loss = F.cross_entropy(plastic(z[i]), y[i])
+        i = torch.randperm(n_all)[: model.batch]
+        if model.concat:
+            zb = z_all[i]
+        else:  # 和 src.cl.LatentReplay._train 一樣，每個 mini-batch 才從兩段取
+            new, old = i[i < len(z_new)], i[i >= len(z_new)] - len(z_new)
+            zb = torch.cat([z_new[new], z_old[old].float()])
+            y_i = torch.cat([y[i[i < len(z_new)]], y[i[i >= len(z_new)]]])
+        loss = F.cross_entropy(plastic(zb), y[i] if model.concat else y_i)
         opt.zero_grad(set_to_none=False)
         loss.backward()
         opt.step()
@@ -397,8 +411,8 @@ def fit_pi(path: str, log=print):
         data = json.load(f)
     rows = data["rows"]
     xs, ys = [], []
+    m = MemoryModel(**data["model"])  # 用量測時的設定
     for r in rows:
-        m = MemoryModel()
         known = r["pred_bytes"] - m.runtime_bytes - m.frag_a - m.frag_b * r["step_peak_pred"]
         xs.append(r["step_peak_pred"] / MiB)
         ys.append((r["vmhwm_bytes"] - r["runtime_bytes"] - known) / MiB)

@@ -21,6 +21,7 @@ validate_proxy.py：驗證代理準確率（TODO 近期工作第 8 項）。
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import glob
 import hashlib
 import json
@@ -65,12 +66,13 @@ def gkey(g: Genome) -> str:
     return hashlib.sha256(g.key().encode()).hexdigest()[:16]
 
 
-def full_path(g: Genome) -> str:
-    return os.path.join(FULL_DIR, f"{gkey(g)}.json")
+def full_path(g: Genome, cfg: LearnConfig) -> str:
+    """舊做法（batch 128、FP32 buffer、合併）沿用原本的檔名；其他設定加上 cfg.tag()，例如 <hash>-b64-fp16-nc.json"""
+    return os.path.join(FULL_DIR, f"{gkey(g)}{cfg.tag()}.json")
 
 
-def load_full(g: Genome) -> Optional[dict]:
-    p = full_path(g)
+def load_full(g: Genome, cfg: LearnConfig) -> Optional[dict]:
+    p = full_path(g, cfg)
     if os.path.exists(p):
         with open(p) as f:
             d = json.load(f)
@@ -96,24 +98,24 @@ def import_existing(cfg: LearnConfig, seed: int = 0, log=print) -> int:
                 and math.isclose(a.get("lr", -1), cfg.lr) and a.get("replay") == cfg.replay
                 and a.get("buffer") == cfg.buffer and a.get("init_epochs") == cfg.init_epochs
                 and a.get("batch", 128) == cfg.batch and a.get("buffer_fp16", False) == cfg.buffer_fp16
-                and (not a.get("no_concat", False)) == cfg.concat)
+                and a.get("concat", not a.get("no_concat", False)) == cfg.concat)
         if not same:
             continue
         name = "AutoFormer-" + (a.get("official") or "S")
         g = Genome(cut=a["cut"], **OFFICIAL[name])
-        if load_full(g):
+        if load_full(g, cfg):
             continue
-        save_full(g, d["summary"], d.get("total_s", 0.0), source=os.path.relpath(path, ROOT))
+        save_full(g, cfg, d["summary"], d.get("total_s", 0.0), source=os.path.relpath(path, ROOT))
         log(f"  匯入 {os.path.relpath(path, ROOT)} → {name} ℓ={g.cut}（final {d['summary']['final_acc'] * 100:.1f}%）")
         n += 1
     return n
 
 
-def save_full(g: Genome, summary: dict, total_s: float, source: str = "validate_proxy"):
+def save_full(g: Genome, cfg: LearnConfig, summary: dict, total_s: float, source: str = "validate_proxy"):
     os.makedirs(FULL_DIR, exist_ok=True)
-    with open(full_path(g), "w") as f:
-        json.dump({"key": g.key(), "genome": g.to_dict(), "summary": summary, "total_s": total_s,
-                   "source": source, "train_fix": TRAIN_FIX}, f, ensure_ascii=False, indent=1)
+    with open(full_path(g, cfg), "w") as f:
+        json.dump({"key": g.key(), "genome": g.to_dict(), "learn": asdict(cfg), "summary": summary,
+                   "total_s": total_s, "source": source, "train_fix": TRAIN_FIX}, f, ensure_ascii=False, indent=1)
 
 
 def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print) -> dict:
@@ -128,7 +130,7 @@ def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int
     learner = LatentReplay(net, g.cut, cfg, device, seed)
     sc = NICv2()
     res = run_stream(learner, sc, sc.test(reduced=True), cfg, None, eval_every, log=lambda _: None)
-    save_full(g, res.summary, res.total_s)
+    save_full(g, cfg, res.summary, res.total_s)
     return {"summary": res.summary, "total_s": res.total_s}
 
 
@@ -268,7 +270,7 @@ def main():
     device = pick_device(a.device)
     for r in rows:
         g = r["genome"]
-        full = load_full(g)
+        full = load_full(g, learn)
         if full is None and a.stage in ("all", "full") and not a.list:
             print(f"[完整] {r['name']:16s} 開始 {time.strftime('%H:%M')}", flush=True)
             full = run_full(g, learn, device, a.seed, a.eval_every)
@@ -288,7 +290,7 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     path = os.path.join(OUT_DIR, time.strftime("validation_%Y%m%d-%H%M%S.json"))
     with open(path, "w") as f:
-        json.dump({"args": vars(a), "result": out,
+        json.dump({"args": vars(a), "learn": asdict(learn), "result": out,
                    "rows": [{**{k: v for k, v in r.items() if k != "genome"}, "key": r["genome"].key(),
                              "genome": r["genome"].to_dict()} for r in rows]},
                   f, ensure_ascii=False, indent=1)

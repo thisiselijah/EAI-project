@@ -74,7 +74,7 @@ class LearnConfig:
 
     keep: float = 0.2  # 每批影格只留 20%
     replay: int = 300  # 每次從 buffer 抽的舊 latent；0 = naive fine-tune
-    batch: int = 128
+    batch: int = 64  # 第 12 項（2026-12-10）：128 → 64，S 才放得進 1 GB；準確率不變（REPORT-nas.md §7）
     epochs: int = 2
     buffer: int = 1500
     lr: float = 0.01
@@ -82,17 +82,27 @@ class LearnConfig:
     weight_decay: float = 0.0
     init_epochs: int = 4  # 第 0 批訓練幾個 epoch
     init_keep: float = 1.0  # 第 0 批留多少影格
-    # 第 12 項：省記憶體的選項（預設是原本的做法）
-    buffer_fp16: bool = False  # buffer 存 FP16（記憶體減半），訓練時每個 mini-batch 才轉回 FP32
-    concat: bool = True  # False：新 latent 和抽出的舊 latent 不合併成一個大張量，每個 mini-batch 才組
+    # 第 12 項（2026-12-10 改成預設）：省記憶體的選項
+    buffer_fp16: bool = True  # buffer 存 FP16（記憶體減半），訓練時每個 mini-batch 才轉回 FP32
+    concat: bool = False  # False：新 latent 和抽出的舊 latent 不合併成一個大張量，每個 mini-batch 才組
 
     def key_dict(self) -> dict:
-        """給結果快取用的設定；第 12 項的選項是預設值時不放進去，舊的快取鍵不變"""
+        """給結果快取用的設定；第 12 項的選項等於舊做法（LEGACY_LEARN）時不放進去，舊的快取鍵不變"""
         d = asdict(self)
         for k in ("buffer_fp16", "concat"):
-            if d[k] == getattr(LearnConfig, k):
+            if d[k] == LEGACY_LEARN[k]:
                 del d[k]
         return d
+
+    def tag(self) -> str:
+        """和舊做法（batch 128、FP32 buffer、合併）不同的地方，例如 "-b64-fp16-nc"；舊做法回傳空字串"""
+        parts = ([f"b{self.batch}"] if self.batch != LEGACY_LEARN["batch"] else []) \
+            + (["fp16"] if self.buffer_fp16 else []) + ([] if self.concat else ["nc"])
+        return "".join("-" + p for p in parts)
+
+
+# 第 12 項之前的 Learn mode（第 6–9 項的結果、REPORT.md 的樹莓派實測都是這個設定）
+LEGACY_LEARN = dict(batch=128, buffer_fp16=False, concat=True)
 
 
 # =====================================================================
@@ -537,9 +547,11 @@ def main():
     ap.add_argument("--replay", type=int, default=LearnConfig.replay)
     ap.add_argument("--buffer", type=int, default=LearnConfig.buffer)
     ap.add_argument("--init-epochs", type=int, default=LearnConfig.init_epochs)
-    ap.add_argument("--batch", type=int, default=LearnConfig.batch, help="Learn mode 的 mini-batch")
-    ap.add_argument("--buffer-fp16", action="store_true", help="buffer 存 FP16（第 12 項）")
-    ap.add_argument("--no-concat", action="store_true", help="新舊 latent 不合併成大張量（第 12 項）")
+    ap.add_argument("--batch", type=int, default=LearnConfig.batch, help="Learn mode 的 mini-batch（舊做法 128）")
+    ap.add_argument("--buffer-fp16", action=argparse.BooleanOptionalAction, default=LearnConfig.buffer_fp16,
+                    help="buffer 存 FP16（第 12 項；舊做法 --no-buffer-fp16）")
+    ap.add_argument("--concat", action=argparse.BooleanOptionalAction, default=LearnConfig.concat,
+                    help="新舊 latent 合併成一個大張量（舊做法；預設 --no-concat）")
     ap.add_argument("--ckpt", type=int, default=0, help="可訓練段前 k 個 block 做 checkpoint")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="auto")
@@ -559,7 +571,7 @@ def main():
     assert 0 < args.cut < net.depth, f"ℓ 要介於 1 和 {net.depth - 1}"
     net.set_checkpoint(args.ckpt)
     cfg = LearnConfig(lr=args.lr, replay=args.replay, buffer=args.buffer, init_epochs=args.init_epochs,
-                      batch=args.batch, buffer_fp16=args.buffer_fp16, concat=not args.no_concat)
+                      batch=args.batch, buffer_fp16=args.buffer_fp16, concat=args.concat)
     learner = make_learner(args.method, net, args.cut, cfg, device, args.seed)
     sc = NICv2(scenario=args.scenario, run=args.run)
     test = sc.test(reduced=not args.full_test)

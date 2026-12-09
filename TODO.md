@@ -15,8 +15,9 @@
 - **Learn mode（每個新物件一次）：**
   1. 影格以 20 fps 進來，縮到 128×128，時間降採樣只留 20%。
   2. 留下的影格過凍結層，得到 latent。
-  3. 新 latent 加上從 buffer 抽的 300 筆舊 latent，一起訓練上層：mini-batch 128、2 epochs。
-  4. buffer 用 reservoir sampling 更新，容量 1500 筆，FP32 約 150 MB。
+  3. 新 latent 加上從 buffer 抽的 300 筆舊 latent，一起訓練上層：mini-batch 64、2 epochs；不合併成一個大張量，每個 mini-batch 才從新、舊兩段取。
+  4. buffer 用 reservoir sampling 更新，容量 1500 筆，存 FP16（S 約 71 MB），訓練時才轉回 FP32。
+  - **決定（2026-12-10，第 12 項）：** 原本是 batch 128、FP32 buffer、合併成大張量；照第 9 項公式 S 放不進 1 GB。改成上面的設定後 S 的三個切點都放得下，完整實驗準確率不變（`REPORT-nas.md` §7）。第 6–9 項的結果和 `REPORT.md` 的 Pi 實測是舊設定。
 - **remat：** 用 block 層級的 `torch.utils.checkpoint`，只在超出預算時才開：可訓練段的前 k 個 block 只存輸入、反向時重算，取最小的 k 讓記憶體壓進預算（`SubnetViT.set_checkpoint(k)`、`utils.remat`）。
   - **決定（2026-12-08，2026-12-10 確認）：** NAS 用 checkpoint。Rockmate 在 CPU 上的記憶體問題 12-08 已修好（測試模型峰值 208.5 → 114.0 MiB，和模擬差 2.5%），但還沒在 Learn mode（AutoFormer-S）上驗證、時間倍率也還沒量；NAS 需要可預測的成本，所以先不換。理由見「remat：Rockmate 對 checkpoint」。
   - 和 base paper 的差異：論文用作者自己改寫的 CPU 版 Rockmate（程式已遺失）。NAS 用 checkpoint 這點報告要說明理由。
@@ -29,9 +30,9 @@
   - genome = (哪個 supernet, embed, depth, 每層的 mlp ratio 和 heads, $\ell$)，$\ell \in \{6, 9, 11\}$。
   - 交配和突變只在同一個 supernet 內做。
 - **目標：** $\max \text{Acc} / T_{train}$，限制 $M \le 1$ GB。
-  - $M$、$T_{train}$ 都是 Learn mode 的情境：只訓練第 $\ell+1..L$ 層，batch 128。
+  - $M$、$T_{train}$ 都是 Learn mode 的情境：只訓練第 $\ell+1..L$ 層，batch 64（第 12 項）。
 - **時間限制（決定 2026-12-08，取代 base paper 的 $T_{limit}$）：** 學一個新物件的時間 $T_{learn}$ ≤ 60 s。
-  - $T_{learn}$ = 凍結段前向（300 張 × 20% = 60 張新影格）+ 訓練步數 × $T_{train}$；60 張新 latent + 300 筆舊 latent、mini-batch 128、2 epochs → 6 步。
+  - $T_{learn}$ = 凍結段前向（300 張 × 20% = 60 張新影格）+ 訓練步數 × $T_{train}$；60 張新 latent + 300 筆舊 latent、mini-batch 64、2 epochs → 12 步（第 12 項之前是 batch 128、6 步）。
   - 原本的 $T_{limit}$（同一個 $\ell$ 下 DeiT-S 加 remat 的每批時間）對較深的候選不公平：候選有 12–16 層，DeiT-S 只有 12 層，例如 $\ell$ = 11 時 DeiT-S 只剩 1 層可訓練。改用專案本身的 1 分鐘需求，對所有候選一致，也不用另外量 DeiT-S。
   - 和論文不同，報告要註明；DeiT-S 加 remat 仍保留為對照組（Remat-only）。
 - **每個候選的評估（Algorithm 1）：** 用成本模型估計，不上 Pi。
@@ -100,7 +101,7 @@
 | 3 | **CORe50 下載和資料讀取**（`src/core50.py`）：NICv2 批次清單、讀 PNG、normalize、時間降採樣 | Mac | ✅ 程式完成、批次清單已驗證；影像（5.9 GB）下載中，還沒用實際影像測試 |
 | 4 | **特徵品質檢查**：AutoFormer-S 在 128×128 下取 latent，用第 0 批訓練 SLDA 或線性分類器，看測試準確率。確認 224 → 128 的做法可行、「第 0 批不訓練凍結層」的影響 | Mac | ✅ 完成（2026-12-08），結果見下方「特徵品質檢查結果」 |
 | 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
-| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；結果見下方「持續學習第一輪結果」。修正 MPS bug 後 S ℓ=6 的 replay 達 85.7%，比 SLDA（78.9%）高約 7 個百分點（1 個 seed） |
+| 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs；第 12 項後改成 batch 64、FP16 buffer、不合併）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；結果見下方「持續學習第一輪結果」。修正 MPS bug 後 S ℓ=6 的 replay 達 85.7%，比 SLDA（78.9%）高約 7 個百分點（1 個 seed） |
 | 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | ✅ `src/proxy.py`（`CORe50Proxy`），`utils.nas` 預設使用；設定與初步結果見下方「代理準確率」。Mac 上每個候選 15–143 s；第 8 項確認可用（τ = 0.71） |
 | 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | ✅ T / S 共 8 個候選：Kendall τ = 0.71、Spearman ρ = 0.88、top-3 重疊 2/3，代理可用；B 的 3 個在 Mac 跑不動（8 GB），留給 Nano5（`scripts/nano5/`）。見下方「驗證代理」 |
 | 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | ✅ Mac 部分完成（`utils/memory.py`，已接進 `AnalyticCost`），結果見下方「記憶體公式」；**剩下在 Pi 上跑 `--calibrate` 多量幾個子網路再擬合一次**（Pi 部分建議和第 10、11 項一起交接） |
@@ -112,7 +113,7 @@
 **第 9–11 項交接（Pi 上的量測，2026-12-09）**
 - 為什麼要做：NAS 的時間 T 目前是佔位的解析式（常數取自 `REPORT.md`）。T 決定 fitness = Acc / T 的分母，以及「學一個新物件 ≤ 60 s」會淘汰哪些候選；不換成 Pi 實測，NAS 選出來的網路可能不對。
 - 前置：Pi 先裝散熱片和風扇（目前會到 79–81°C 並降頻，時間數據不準）；記錄 `vcgencmd measure_temp`、`measure_clock arm`，有降頻要標記。
-- 要量的設定：等第 12 項（S 要不要可行、Learn mode 的 batch）決定後再開始，否則 batch 改了要重量。
+- 要量的設定：**Learn mode 已定為 batch 64、buffer FP16、不合併（第 12 項，2026-12-10）**；第 10 項的訓練步要量 batch 64，第 9 項 `--calibrate` 預設就是新設定（`REPORT.md` 的舊數字是 batch 128）。
 - 第 9 項（Pi 部分）：`uv run python -m utils.memory --calibrate`，再 `--fit-pi`，檢查沒用來校正的子網路誤差 ≤ 15%。
 - 第 10 項：`uv run python -m utils.perf` 量每種 block（embed × mlp ratio × heads）的前向和反向時間，做成查找表。
 - 第 11 項：每個 k（checkpoint 前 k 個可訓練 block）的時間倍率和峰值；`SubnetViT.set_checkpoint(k)`、`utils/remat.py`，定義和 `AnalyticCost.remat()` 的「前 k 個 block」相同。
@@ -205,7 +206,7 @@
 
 | 順序 | 工作 | 在哪做 | 前置條件 / 狀態 |
 |---|---|---|---|
-| 12 | **決定讓 S 可行的做法**：照第 9 項公式，batch 128 下 S 任何 ℓ 都超過 1 GB，NAS 等於只在 tiny 裡搜。比較 batch 64、buffer FP16 或 750 筆、Learn mode 不合併成一個大張量、`MALLOC_ARENA_MAX=2`；用 `utils/memory.py` 算各選項的 M，必要時在 Mac 上驗證準確率影響 | Mac | **最先做**：會改變搜尋範圍，也決定第 9–11 項要量的設定 |
+| 12 | **決定讓 S 可行的做法**：照第 9 項公式，batch 128 下 S 任何 ℓ 都超過 1 GB，NAS 等於只在 tiny 裡搜。比較 batch 64、buffer FP16 或 750 筆、Learn mode 不合併成一個大張量、`MALLOC_ARENA_MAX=2`；用 `utils/memory.py` 算各選項的 M，必要時在 Mac 上驗證準確率影響 | Mac | ✅ 完成（2026-12-10，`REPORT-nas.md` §7）：**Learn mode 改成 batch 64 + buffer FP16 + 不合併，已設為預設**（`LearnConfig`、`MemoryModel`、`AnalyticCost`、`LearnMode`）。S-l6 / 9 / 11 都放進 1 GB（1012 k=5 / 951 k=2 / 909 MiB）；完整實驗準確率不變（T-l11 77.1、S-l11 80.3、S-l9 82.7%，batch 128 是 77.5 / 79.6 / 82.2%）。完整結果檔依設定分開存（`output/proxy/full/<hash>-b64-fp16-nc.json`）；代理用新設定重驗中 |
 | 13 | **修正 MPS bug 後重跑 lr**：S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03，決定預設 lr（NAS 不搜 lr） | Nano5（或 Mac） | 第 12 項若改了 batch，用新設定跑 |
 | 14 | **Nano5 上線**：登入、`setup.sh`、`dev` 試跑 T-l11 量實際速度；補 B 的 3 個驗證點（或 11 個全部在 Nano5 重跑，避免和 Mac 結果混用） | Nano5 | 見上方「Nano5」 |
 | 15 | （可選）**改進代理**：2 個 seed、第 0 批 100%、30 / 40 批，用現有完整結果比 τ；決定正式的代理設定 | Mac / Nano5 | 第 12、13 項若改了 Learn mode，代理要用新設定重驗 |
@@ -244,7 +245,7 @@
 | Mac 實測：15 個 genome（官方 + 12 個隨機）× k，共 37 組訓練步峰值 | 平均絕對誤差 4.5%、最大 16%（小模型；絕對誤差都在 ±60 MiB 內） |
 
 - **重要發現：照新公式，AutoFormer-S 在 1 GB、batch 128 下任何 ℓ 都放不下**，連 ℓ = 11 全部 checkpoint 也要 1081 MiB（runtime 245、buffer 143、Learn mode 資料 83、訓練步 327、fragmentation 171 MiB）。這和 `REPORT.md` §7「ℓ = 11 在 1 GB cgroup 下很可能被 OOM」一致。官方子網路只有 T 放得下（ℓ=11 不用 remat 813 MiB；ℓ=9 要 checkpoint 1 個 block；ℓ=6 要 4 個）。
-  - NAS 會因此偏向 T 和較小的子網路。若要讓 S 可行，可以考慮（都還沒做）：batch 改 64（S ℓ=11 降到 897 MiB）、buffer 改 FP16 或 750 筆、Learn mode 不要合併成一個大張量（每個 mini-batch 才組）、在 Pi 上試 `MALLOC_ARENA_MAX=2` / `malloc_trim` 降低 fragmentation。
+  - **已處理（第 12 項，2026-12-10）**：Learn mode 改成 batch 64 + buffer FP16 + 不合併後，S-l6 / 9 / 11 = 1012（k=5）/ 951（k=2）/ 909 MiB，都放得進；B 還是放不下（最小 1100 MiB）。`MALLOC_ARENA_MAX=2` / `malloc_trim` 沒試，留給 Pi 校正時順便看。
 - 還要做：在 Pi 上跑 `uv run python -m utils.memory --calibrate`（官方 T / S / B × ℓ 6 / 9 / 11 + 6 個隨機 genome，各 k = 0 和一半，每個在獨立 process 裡讀 VmHWM），再用 `--fit-pi` 重新擬合 fragmentation 和 runtime，並檢查 M1 的「沒用來校正的子網路誤差 ≤ 15%」。
 
 **特徵品質檢查結果（第 4 項，2026-12-08，`output/feature_check/20261208-161634.json`）**
@@ -356,7 +357,7 @@
 - `src/validate_proxy.py`：第 8 項，代理對完整 NICv2-391 的排名相關（Kendall τ-b、Spearman、top-k）；完整結果存 `output/proxy/full/<genome hash>.json`、可中斷續跑；`--only` 只跑指定候選。
 - `scripts/nano5/`：Nano5 用的 `setup.sh`（登入節點建環境、下載 CORe50、檢查權重）和 `validate_proxy.sbatch`（1 張 H100，CORe50 解壓到節點本機）。`src/core50.py` 可用環境變數 `CORE50_ROOT` 改資料位置。
 - `src/proxy.py`：NAS 用的 CORe50 代理準確率（`CORe50Proxy`，AccuracyProxy 介面）；latent 依前綴快取、結果寫 JSONL 跨次重用；`--selftest` 檢查快取與可重現性。
-- `src/cl.py`：持續學習核心。`ReservoirBuffer`（1500 筆）、`LatentReplay`（Learn mode：60 張新 + 300 筆舊、batch 128、2 epochs、SGD momentum；replay=0 是 naive）、`SLDA`（逐類別 Welford 更新，結果和一次計算完全相同）、`run_stream`（第 0 批 → 逐批學習 → 定期評估；測試集 latent 只算一次）。指標：final / avg acc（全部 50 個物件）、看過物件的準確率、forgetting（只算看過之後的評估點）。`TRAIN_FIX` 記錄訓練程式版本（1 = 修正 MPS LayerNorm bug 後），結果檔和代理快取都帶這個值。
+- `src/cl.py`：持續學習核心。`ReservoirBuffer`（1500 筆）、`LatentReplay`（Learn mode：60 張新 + 300 筆舊、batch 64、2 epochs、SGD momentum、buffer FP16、不合併；`--batch 128 --no-buffer-fp16 --concat` 是第 12 項之前的做法；replay=0 是 naive）、`SLDA`（逐類別 Welford 更新，結果和一次計算完全相同）、`run_stream`（第 0 批 → 逐批學習 → 定期評估；測試集 latent 只算一次）。指標：final / avg acc（全部 50 個物件）、看過物件的準確率、forgetting（只算看過之後的評估點）。`TRAIN_FIX` 記錄訓練程式版本（1 = 修正 MPS LayerNorm bug 後），結果檔和代理快取都帶這個值。
 - `utils/feature_check.py`：特徵品質檢查。凍結的官方子網路取第 ℓ 層 latent（patch token 平均），訓練 LDA（SLDA 封閉解）和 logistic regression；比較 128 對 224、ℓ = 6 / 9 / 11 / L；batch0（只看第 0 批）和 all50（降採樣全部訓練資料）兩種設定。
 - `autoformer_cl/export_subnet.py` + `vit_subnet.py`：任意 genome 匯出成獨立 ViT（`--official`、`--nas --rank`、`--genome`、`--config`、`--selftest`），輸出到 `output/subnets/`。
 - `utils/nas.py`：演化搜尋骨架（分支 `feature/nas-search`）。genome、突變和交配（照 `Cream/AutoFormer/evolution.py`）、Algorithm 1、Pareto 前緣都寫好了，`--selftest` 會檢查參數量公式和搜尋流程。
