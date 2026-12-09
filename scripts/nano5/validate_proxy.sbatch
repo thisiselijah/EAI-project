@@ -10,8 +10,10 @@
 # 已經完成的候選會存在 output/proxy/，工作被中斷或超時，重新送出會自動跳過做完的部分。
 #
 # ---- 依照你們的國網計畫修改 ----
-#SBATCH --account=CHANGE_ME              # 計畫代號（iService 上的計畫 ID）
-#SBATCH --partition=CHANGE_ME            # GPU partition 名稱（sinfo 查）
+#SBATCH --account=ACD115221              # 計畫系統代號（iService 我的計畫：AI 運算服務，含晶創25、26）
+#SBATCH --partition=normal               # H100，單一 job 最長 48 h（官方工作區清單，2026/07/01）
+#   其他選擇：dev（H100，最長 2 h，適合先試跑）、normal2（H200，48 h）、4nodes（跨節點，不需要）
+#   試跑：sbatch -p dev -t 1:00:00 scripts/nano5/validate_proxy.sbatch --only T-l11
 # --------------------------------
 #SBATCH --job-name=eai-validate-proxy
 #SBATCH --nodes=1
