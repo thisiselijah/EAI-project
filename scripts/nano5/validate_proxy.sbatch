@@ -24,34 +24,10 @@
 #SBATCH --time=12:00:00                  # 11 個候選估計遠低於這個時間，保守設定
 #SBATCH --output=logs/%x-%j.out
 set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:-.}"   # 要在專案根目錄送出
 
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../..}"
-mkdir -p logs
-export PATH="$HOME/.local/bin:$PATH"
-export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
-export PYTHONUNBUFFERED=1
-
-DATA_DIR=${DATA_DIR:-data/core50}
-DATA_DIR=$(cd "$DATA_DIR" && pwd)
-
-# CORe50 影像解壓到節點本機磁碟（十幾萬個小 PNG，從共享檔案系統讀會拖慢整個實驗）
-LOCAL=${TMPDIR:-/tmp}/core50-$SLURM_JOB_ID
-mkdir -p "$LOCAL"
-trap 'rm -rf "$LOCAL"' EXIT
-echo "== $(date '+%F %T') 解壓 CORe50 到 $LOCAL =="
-if [ -d "$DATA_DIR/core50_128x128" ] && [ ! -f "$DATA_DIR/core50_128x128.zip" ]; then
-    cp -r "$DATA_DIR/core50_128x128" "$LOCAL/"          # 只有解壓後的資料夾
-else
-    unzip -q "$DATA_DIR/core50_128x128.zip" -d "$LOCAL"
-fi
-ln -s "$DATA_DIR/filelists_NICv2" "$LOCAL/filelists_NICv2"
-ln -s "$DATA_DIR/test_filelist_reduced.txt" "$LOCAL/test_filelist_reduced.txt"
-export CORE50_ROOT=$LOCAL
-df -h "$LOCAL" | tail -1
-
-echo "== $(date '+%F %T') 環境 =="
-nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
-uv run python -c "import torch; assert torch.cuda.is_available(), 'CUDA 不可用'; print('torch', torch.__version__, torch.cuda.get_device_name(0))"
+# 共用準備：專案根目錄、CORe50 解壓到節點本機、檢查 CUDA（scripts/nano5/common.sh）
+source scripts/nano5/common.sh
 
 echo "== $(date '+%F %T') 驗證代理（device=cuda）=="
 uv run python -u -m src.validate_proxy --stage all --device cuda "$@" 2>&1 | grep --line-buffered -v load_state_dict
