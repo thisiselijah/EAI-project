@@ -89,7 +89,7 @@ def load_full(g: Genome, cfg: LearnConfig) -> Optional[dict]:
 def import_existing(cfg: LearnConfig, seed: int = 0, log=print) -> int:
     """把 output/cl/ 裡官方子網路、設定相同的 replay 完整結果，轉存成 output/proxy/full/ 的格式"""
     n = 0
-    for path in sorted(glob.glob(os.path.join(ROOT, "output", "cl", "**", "*_replay.json"), recursive=True)):
+    for path in sorted(glob.glob(os.path.join(ROOT, "output", "cl", "**", "*_replay*.json"), recursive=True)):
         with open(path) as f:
             d = json.load(f)
         a = d.get("args", {})

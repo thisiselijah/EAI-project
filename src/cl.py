@@ -586,7 +586,9 @@ def main():
           f"第 0 批 {res.init_s:.0f} s，總共 {res.total_s:.0f} s")
 
     os.makedirs(args.out_dir, exist_ok=True)
-    path = os.path.join(args.out_dir, time.strftime("%Y%m%d-%H%M%S") + f"_{args.method}.json")
+    # 檔名帶 ℓ、lr、seed 和 pid：同一秒平行結束的實驗（例如 Nano5 lr 掃描）才不會互相覆蓋
+    path = os.path.join(args.out_dir, time.strftime("%Y%m%d-%H%M%S") +
+                        f"_{args.method}-l{learner.cut}-lr{args.lr:g}-s{args.seed}-{os.getpid()}.json")
     with open(path, "w") as f:
         json.dump({"args": vars(args), "device": str(device), "train_fix": TRAIN_FIX, **res.to_dict()}, f, ensure_ascii=False, indent=1)
     print(f"結果：{path}")

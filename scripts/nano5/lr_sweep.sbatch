@@ -9,7 +9,7 @@
 #   CUTS="9 11" LRS="0.03" sbatch scripts/nano5/lr_sweep.sbatch      # 只跑部分組合
 #   PARALLEL=1 sbatch scripts/nano5/lr_sweep.sbatch                  # 一次只跑一個
 # 看狀態：squeue -u $USER      看輸出：tail -f logs/eai-lr-sweep-<jobid>.out
-# 結果：output/cl/item13/<時間>_replay.json（每個實驗一個；args 裡有 cut、lr），各實驗的完整輸出在 logs/item13/
+# 結果：output/cl/item13/<時間>_replay-l<ℓ>-lr<lr>-s<seed>-<pid>.json（每個實驗一個），各實驗的完整輸出在 logs/item13/
 #
 #SBATCH --account=ACD115221              # 計畫系統代號
 #SBATCH --partition=normal               # H100，最長 48 h；試跑可以用 -p dev -t 2:00:00
