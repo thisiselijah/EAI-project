@@ -34,4 +34,4 @@ uv run python -u -m src.validate_proxy --stage all --device cuda "$@" 2>&1 | gre
 
 echo "== $(date '+%F %T') 完成 =="
 echo "結果在 output/proxy/（results.jsonl、full/*.json、validation_*.json），傳回自己電腦："
-echo "  rsync -av <帳號>@<nano5 登入節點>:$(pwd)/output/proxy/ output/proxy_nano5/"
+echo "  在 Mac 上：scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/proxy output/proxy_nano5（port 2222 只能 sftp / scp）"

@@ -20,7 +20,9 @@ echo "== $(date '+%F %T') 解壓 CORe50 到 $LOCAL =="
 if [ -d "$DATA_DIR/core50_128x128" ] && [ ! -f "$DATA_DIR/core50_128x128.zip" ]; then
     cp -r "$DATA_DIR/core50_128x128" "$LOCAL/"          # 只有解壓後的資料夾
 else
-    unzip -q "$DATA_DIR/core50_128x128.zip" -d "$LOCAL"
+    # -DD：檔案時間設成現在。zip 裡的時間是 2017 年，保留的話節點的 /tmp 清理程式會把它們當成舊檔，
+    # 在 job 跑到一半時刪掉（job 524885 在 03:0x 讀到一半 FileNotFoundError）
+    unzip -q -DD "$DATA_DIR/core50_128x128.zip" -d "$LOCAL"
 fi
 ln -s "$DATA_DIR/filelists_NICv2" "$LOCAL/filelists_NICv2"
 ln -s "$DATA_DIR/test_filelist_reduced.txt" "$LOCAL/test_filelist_reduced.txt"
