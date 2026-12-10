@@ -195,6 +195,24 @@
 
 **Nano5（晶創25）（2026-12-09）**
 
+**操作流程（一次實驗）**（`<主機帳號>` 換成自己的；密碼和 OTP 自己輸入）
+
+| 步驟 | 在哪裡 | 指令 |
+|---|---|---|
+| 1. 登入 | Mac | `ssh -o ServerAliveInterval=60 <主機帳號>@nano5.nchc.org.tw` |
+| 2. 更新程式 | Nano5 | `cd ~/EAI-project && git pull`（程式或腳本有改才需要；第一次用先跑 `bash scripts/nano5/setup.sh`） |
+| 3. 送出 | Nano5 | `mkdir -p logs && DATA_DIR=data/core50 sbatch scripts/nano5/<腳本>.sbatch [參數]`，記下 job ID |
+| 4. 看狀態 | Nano5 | `squeue -u $USER`（看一次就好；列表空了就是跑完了，GPU 也已釋放、停止計費） |
+| 5. 看輸出 | Nano5 | `tail -n 30 logs/<job 名稱>-<jobid>.out`；跑的時候看即時輸出用 `tail -f`（`Ctrl+C` 離開，不影響 job） |
+| 6. 確認結束 | Nano5 | `sacct -j <jobid> --format=JobID,JobName,State,Elapsed`（`COMPLETED` 正常；`FAILED` / `TIMEOUT` 看 log 找錯：`grep -n -i "error\|traceback" logs/<...>.out`） |
+| 7. 傳回 Mac | Mac | `scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/proxy output/proxy_nano5`（`logs`、`output/cl/...` 同理；port 2222 只能 sftp / scp，不能 rsync） |
+
+- 其他：取消 `scancel <jobid>`；今天的所有 job `sacct -u $USER -S today`；看某個節點的 GPU `srun --jobid=<jobid> --overlap nvidia-smi`（看一次就好）。
+- 現有腳本：`validate_proxy.sbatch`（代理驗證，`--only B-l6 ...` 只跑部分候選）、`lr_sweep.sbatch`（lr 掃描）。job 名稱：`eai-validate-proxy`、`eai-lr-sweep`。
+- 被自動登出不影響已送出的 job；重新登入後從第 4 步繼續。
+
+**細節和紀錄**
+
 - 帳號：用 iService「主機帳號資訊」裡的主機帳號（不是 iService 的 email）；計畫 `ACD115221`，含晶創25（Nano5）和晶創26（Nano4），到 2027-09-27；計畫錢包是實驗室共用，大量使用前先確認上限。
 - 登入：`ssh <主機帳號>@nano5.nchc.org.tw`（密碼 + OTP）；資料傳輸 `sftp -P 2222 <主機帳號>@nano5.nchc.org.tw`。帳號打錯多次會被暫時擋 IP（出現 `Connection refused`），等一段時間再試，或打客服 0809-091-365。
 - partition（[官方清單](https://man.twcc.ai/aPiCU8VXS7SZgFJBOoSqBQ)，2026/07/01）：`dev`（H100，最長 2 h）、`normal`（H100，48 h）、`normal2`（H200，48 h）、`4nodes`（跨節點）。我們只用 1 張 GPU，用 `normal`；第一次先用 `dev` 試跑：`sbatch -p dev -t 1:00:00 scripts/nano5/validate_proxy.sbatch --only T-l11`。
@@ -203,7 +221,7 @@
 - CORe50 不要在 Nano5 上 `curl` 下載：從義大利的伺服器只有約 95 KB/s（5.6 GB 要 17 小時）。改從 Mac 上傳：`sftp -P 2222 <主機帳號>@nano5.nchc.org.tw` → `cd EAI-project/data/core50` → `reput <本機路徑>/core50_128x128.zip`（斷線重連後 `reput` 會續傳）；傳完確認大小 5892103007 再跑 `setup.sh`。port 2222 只接受 sftp。
 - `sbatch` 要在 `~/EAI-project` 裡送（`--output=logs/...` 是相對路徑，送出前 `mkdir -p logs`）。登入節點閒置會被自動登出，不影響已送出的 job。`wallet` 指令目前會壞掉（印亂碼），餘額到 iService 網站看。
 - 腳本：`setup.sh`（登入節點建環境）、`common.sh`（job 共用：CORe50 解壓到節點本機、檢查 CUDA）、`validate_proxy.sbatch`（第 8 項）、`lr_sweep.sbatch`（第 13 項，一張 GPU 同時跑 3 個實驗）。
-- 待辦：[x] 登入成功；[x] `setup.sh`（環境、CORe50、supernet 權重，2026-12-11）；[x] 第一個 job（第 13 項，直接用 `normal`，沒先 `dev` 試跑）；[ ] 跑 B 的 3 個候選（或全部 11 個重跑，避免和 Mac 結果混用）。
+- 待辦：[x] 登入成功；[x] `setup.sh`（環境、CORe50、supernet 權重，2026-12-11）；[x] 第一個 job（第 13 項，直接用 `normal`，沒先 `dev` 試跑）；🟡 11 個候選全部在 Nano5 重跑（含 B，job 524885，2026-12-11 送出）。
 
 **M2（W3–4）：NAS 和 Pi 端到端**（2026-12-09 規劃；第 10、11 項交給其他組員，下面不等它們的先做）
 
