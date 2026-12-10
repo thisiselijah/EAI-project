@@ -119,7 +119,7 @@
 - 第 11 項：每個 k（checkpoint 前 k 個可訓練 block）的時間倍率和峰值；`SubnetViT.set_checkpoint(k)`、`utils/remat.py`，定義和 `AnalyticCost.remat()` 的「前 k 個 block」相同。
 - 交付：查找表和倍率的檔案（JSON / CSV），接進 `utils/nas.py` 的 `AnalyticCost.cost()` 時間部分（可以由 brain 接）；附上溫度、時脈紀錄。
 
-> **MPS LayerNorm bug（2026-12-09 發現）：** PyTorch 2.7.1 在 MPS 上，LayerNorm 的輸入不需要梯度時，weight / bias 的梯度是錯的（相對誤差約 1）。latent replay 的第一個可訓練 block 正好是這種情況，所以**下面第 6、7 項和 ℓ／lr 掃描的 replay 數字都是修正前的結果**。已在 `LatentReplay._train` 修正（MPS 上讓 latent 需要梯度），結果檔記錄 `train_fix`，快取不再重用舊結果。修正後 S 的 lr 0.01 重跑：ℓ 6 / 9 / 11 = 85.7 / 82.2 / 79.6%，和修正前差不到 1 個百分點，所以官方子網路的結論不變；lr 0.003 / 0.03 還沒重跑。被這個 bug 弄崩的是隨機 genome（rand1-S-l11 修正前 1.8%，修正後 80.2%）。
+> **MPS LayerNorm bug（2026-12-09 發現）：** PyTorch 2.7.1 在 MPS 上，LayerNorm 的輸入不需要梯度時，weight / bias 的梯度是錯的（相對誤差約 1）。latent replay 的第一個可訓練 block 正好是這種情況，所以**下面第 6、7 項和 ℓ／lr 掃描的 replay 數字都是修正前的結果**。已在 `LatentReplay._train` 修正（MPS 上讓 latent 需要梯度），結果檔記錄 `train_fix`，快取不再重用舊結果。修正後 S 的 lr 0.01 重跑：ℓ 6 / 9 / 11 = 85.7 / 82.2 / 79.6%，和修正前差不到 1 個百分點，所以官方子網路的結論不變；lr 0.003 / 0.03 已在 Nano5 重跑（第 13 項，lr 維持 0.01）。被這個 bug 弄崩的是隨機 genome（rand1-S-l11 修正前 1.8%，修正後 80.2%）。
 
 **持續學習第一輪結果（第 6 項，2026-12-08，AutoFormer-S、128×128、NICv2-391 run0、精簡測試集、1 個 seed、Mac MPS）**
 
@@ -148,9 +148,9 @@
 
 - **切層越前面準確率越高**：ℓ 11 → 9 → 6 是 79.7 → 82.8 → 84.7%。ℓ = 6 比 SLDA 高約 6 個百分點，差距明顯；但只有 1 個 seed，要說「> 2σ」還要 3 個 seed。
 - 代價是時間：ℓ = 6 每步訓練 7 個 block，第 0 批 90 s、總時間是 ℓ = 11 的兩倍多（記憶體也更多），正是 NAS 要在 60 s／1 GB 限制下取捨的。
-- **lr 0.03 比 0.01 好**（ℓ = 11：81.2 對 79.7），0.003 太小。下一步在 ℓ = 6、9 也試 0.03，若一致就把預設 lr 改成 0.03（NAS 不搜 lr，固定一個好的值）。
+- ~~lr 0.03 比 0.01 好~~：這是 MPS bug 修正前的結果，修正後在 Nano5 重跑（第 13 項）**不成立**，預設 lr 維持 0.01。
 - 還沒做：3 個 seed。T 的完整結果已在第 8 項補上，B 還沒有。
-- **修正 MPS bug 後要重跑**：lr 0.003 / 0.03（上表 lr ≠ 0.01 的兩列是修正前的結果），確認「lr 0.03 比較好」是否成立，再決定預設 lr。
+- 上表 lr ≠ 0.01 的兩列是修正前的結果，已由第 13 項取代（`REPORT-nas.md` §3）。
 
 **代理準確率（第 7 項，2026-12-09，`src/proxy.py`）**
 
@@ -199,18 +199,20 @@
 - 登入：`ssh <主機帳號>@nano5.nchc.org.tw`（密碼 + OTP）；資料傳輸 `sftp -P 2222 <主機帳號>@nano5.nchc.org.tw`。帳號打錯多次會被暫時擋 IP（出現 `Connection refused`），等一段時間再試，或打客服 0809-091-365。
 - partition（[官方清單](https://man.twcc.ai/aPiCU8VXS7SZgFJBOoSqBQ)，2026/07/01）：`dev`（H100，最長 2 h）、`normal`（H100，48 h）、`normal2`（H200，48 h）、`4nodes`（跨節點）。我們只用 1 張 GPU，用 `normal`；第一次先用 `dev` 試跑：`sbatch -p dev -t 1:00:00 scripts/nano5/validate_proxy.sbatch --only T-l11`。
 - 規定：不要在登入節點跑計算、不要用 `watch` / 迴圈查 `squeue`（會被砍 job 或鎖帳號）；用 `#SBATCH --mail-type=END,FAIL` 收通知。
-- 估計：完整實驗 T 約 1–3 分、S 2–6 分、B 4–10 分（訓練快很多，但讀 PNG 靠 CPU），11 個候選約 30–60 分，另加解壓 CORe50 約 3–5 分和排隊時間。實際速度要試跑後再更新。
+- 實測（2026-12-11，第 13 項，H100、3 個實驗共用一張 GPU、各 4 執行緒）：完整實驗 S-l6 6.0 分、S-l9 3.7 分、S-l11 2.1 分（Mac 上 S-l6 約 32 分）；CORe50 解壓到節點本機 38 秒；沒有排隊。9 個實驗共約 15 分、約 0.25 GPU 小時。B 還沒實測。
+- CORe50 不要在 Nano5 上 `curl` 下載：從義大利的伺服器只有約 95 KB/s（5.6 GB 要 17 小時）。改從 Mac 上傳：`sftp -P 2222 <主機帳號>@nano5.nchc.org.tw` → `cd EAI-project/data/core50` → `reput <本機路徑>/core50_128x128.zip`（斷線重連後 `reput` 會續傳）；傳完確認大小 5892103007 再跑 `setup.sh`。port 2222 只接受 sftp。
+- `sbatch` 要在 `~/EAI-project` 裡送（`--output=logs/...` 是相對路徑，送出前 `mkdir -p logs`）。登入節點閒置會被自動登出，不影響已送出的 job。`wallet` 指令目前會壞掉（印亂碼），餘額到 iService 網站看。
 - 腳本：`setup.sh`（登入節點建環境）、`common.sh`（job 共用：CORe50 解壓到節點本機、檢查 CUDA）、`validate_proxy.sbatch`（第 8 項）、`lr_sweep.sbatch`（第 13 項，一張 GPU 同時跑 3 個實驗）。
-- 待辦：[ ] 登入成功；[ ] 在登入節點跑 `bash scripts/nano5/setup.sh`、傳 supernet 權重；[ ] `dev` 試跑 T-l11；[ ] 跑 B 的 3 個候選（或全部 11 個重跑，避免和 Mac 結果混用）。
+- 待辦：[x] 登入成功；[x] `setup.sh`（環境、CORe50、supernet 權重，2026-12-11）；[x] 第一個 job（第 13 項，直接用 `normal`，沒先 `dev` 試跑）；[ ] 跑 B 的 3 個候選（或全部 11 個重跑，避免和 Mac 結果混用）。
 
 **M2（W3–4）：NAS 和 Pi 端到端**（2026-12-09 規劃；第 10、11 項交給其他組員，下面不等它們的先做）
 
 | 順序 | 工作 | 在哪做 | 前置條件 / 狀態 |
 |---|---|---|---|
 | 12 | **決定讓 S 可行的做法**：照第 9 項公式，batch 128 下 S 任何 ℓ 都超過 1 GB，NAS 等於只在 tiny 裡搜。比較 batch 64、buffer FP16 或 750 筆、Learn mode 不合併成一個大張量、`MALLOC_ARENA_MAX=2`；用 `utils/memory.py` 算各選項的 M，必要時在 Mac 上驗證準確率影響 | Mac | ✅ 完成（2026-12-10，`REPORT-nas.md` §7）：**Learn mode 改成 batch 64 + buffer FP16 + 不合併，已設為預設**（`LearnConfig`、`MemoryModel`、`AnalyticCost`、`LearnMode`）。S-l6 / 9 / 11 都放進 1 GB（1012 k=5 / 951 k=2 / 909 MiB）；完整實驗準確率不變（T-l11 77.1、S-l11 80.3、S-l9 82.7%，batch 128 是 77.5 / 79.6 / 82.2%）。完整結果檔依設定分開存（`output/proxy/full/<hash>-b64-fp16-nc.json`）。**新設定下重驗代理：τ = 0.79（avg 0.86）、ρ = 0.90**，比 batch 128 好；8 個候選完整 final 平均 −0.35 個百分點，T-l6 掉 2.3（77.8 → 75.5%），其餘在 ±0.8 內 |
-| 13 | **修正 MPS bug 後重跑 lr**：S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03，決定預設 lr（NAS 不搜 lr） | Nano5（或 Mac） | 🟡 用 Nano5 跑（2026-12-10 決定）：`sbatch scripts/nano5/lr_sweep.sbatch`（S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03，9 個，lr 0.01 也在 Nano5 重跑，同一台機器比較）；等 Nano5 登入和 `setup.sh` 完成 |
-| 14 | **Nano5 上線**：登入、`setup.sh`、`dev` 試跑 T-l11 量實際速度；補 B 的 3 個驗證點（或 11 個全部在 Nano5 重跑，避免和 Mac 結果混用） | Nano5 | 見上方「Nano5」 |
-| 15 | （可選）**改進代理**：2 個 seed、第 0 批 100%、30 / 40 批，用現有完整結果比 τ；決定正式的代理設定 | Mac / Nano5 | 第 12、13 項若改了 Learn mode，代理要用新設定重驗 |
+| 13 | **修正 MPS bug 後重跑 lr**：S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03，決定預設 lr（NAS 不搜 lr） | Nano5（或 Mac） | ✅ 完成（2026-12-11，Nano5 job 524865，`REPORT-nas.md` §3）：**預設 lr 維持 0.01**。3 個 ℓ 平均 final / avg：lr 0.003 81.6 / 52.7、**0.01 82.6 / 53.2**、0.03 78.4 / 50.2%；0.03 在 ℓ = 6 掉到 75.0%。lr 沒變，代理不用重驗。結果在 `logs/item13/`（同一秒結束的 JSON 互相覆蓋，只剩 4 個；`src/cl.py` 已改成檔名帶 ℓ、lr、seed、pid） |
+| 14 | **Nano5 上線**：登入、`setup.sh`、量實際速度；補 B 的 3 個驗證點（或 11 個全部在 Nano5 重跑，避免和 Mac 結果混用） | Nano5 | 🟡 登入、`setup.sh`、量速度已完成（2026-12-11，見上方「Nano5」）；剩 B 的驗證點 |
+| 15 | （可選）**改進代理**：2 個 seed、第 0 批 100%、30 / 40 批，用現有完整結果比 τ；決定正式的代理設定 | Mac / Nano5 | 第 12 項的新設定已重驗（τ 0.79）；第 13 項 lr 沒變，不用再重驗 |
 | 16 | **NAS 試跑**（佔位時間模型）：確認流程從頭跑到尾，並累積代理快取（`output/proxy/results.jsonl`，換時間模型後重跑可以直接重用） | Nano5（或 Mac） | 第 12、13、15 項 |
 | 17 | **NAS 正式跑**：換上第 10、11 項的時間模型和第 9 項的 Pi 校正，得到 Pareto 前緣 | Mac / Nano5 | **等第 9（Pi）、10、11 項** |
 | 18 | **前幾名的最終驗證**：Pareto 前緣上約 5 個用 `split_subnet` 匯出；在 Pi 上用 cgroup 1 GB 實測時間和記憶體（含 checkpoint）；在 Nano5 跑完整 NICv2-391 × 3 seed | Pi + Nano5 | 第 17 項 |
