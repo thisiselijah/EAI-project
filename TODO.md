@@ -103,7 +103,7 @@
 | 5 | **通用的子網路建構和匯出**（`autoformer_cl/export_subnet.py`）：吃任意 genome（三個 supernet、官方、NAS 輸出），匯出成獨立的 ViT，驗證匯出前後輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法 | Mac | ✅ 三個 supernet 都驗證過（官方 T / S / B + 每個 3 個隨機 genome，輸出誤差 0、參數量和 `utils.nas` 一致）；NAS top-1 可直接匯出。DeiT 還沒做 |
 | 6 | **持續學習核心**：reservoir buffer（1500 筆）、latent replay 訓練迴圈（60 張新 + 300 筆舊、batch 128、2 epochs；第 12 項後改成 batch 64、FP16 buffer、不合併）、SLDA、評估指標（final / avg acc、遺忘） | Mac（MPS） | ✅ 程式完成（`src/cl.py`）；結果見下方「持續學習第一輪結果」。修正 MPS bug 後 S ℓ=6 的 replay 達 85.7%，比 SLDA（78.9%）高約 7 個百分點（1 個 seed） |
 | 7 | **代理準確率**：latent 快取（key = supernet、embed、前 $\ell$ 層設定），縮小版 NICv2（第 0 批 + 10–20 批、精簡測試集 2249 張、1 個 seed），取代 `FakeAccuracy` | Mac → GPU | ✅ `src/proxy.py`（`CORe50Proxy`），`utils.nas` 預設使用；設定與初步結果見下方「代理準確率」。Mac 上每個候選 15–143 s；第 8 項確認可用（τ = 0.71） |
-| 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | ✅ T / S 共 8 個候選：Kendall τ = 0.71、Spearman ρ = 0.88、top-3 重疊 2/3，代理可用；第 12 項的新 Learn mode 下 τ = 0.79、ρ = 0.90；B 的 3 個在 Mac 跑不動（8 GB），留給 Nano5（`scripts/nano5/`）。見下方「驗證代理」 |
+| 8 | **驗證代理**：約 10 個候選，比較代理和完整實驗的排名（Kendall τ） | GPU | ✅ T / S 共 8 個候選：Kendall τ = 0.71、Spearman ρ = 0.88、top-3 重疊 2/3，代理可用；第 12 項的新 Learn mode 下 τ = 0.79、ρ = 0.90；**Nano5 上 11 個候選全部重跑（含 B，2026-12-11，job 524916）：τ = 0.75（avg 0.93）、ρ = 0.90、top-3 2/3**，代理仍可用；排錯最多的是 B-l9（代理第 5、完整第 2）。見下方「驗證代理」和 `REPORT-nas.md` §5 |
 | 9 | **記憶體公式**：取代 `AnalyticCost` 的記憶體部分，用 Pi 實測校正常數（runtime 約 211–245 MiB，glibc 額外約 170 MiB，`REPORT.md` §7） | Mac + Pi | ✅ Mac 部分完成（`utils/memory.py`，已接進 `AnalyticCost`），結果見下方「記憶體公式」；**剩下在 Pi 上跑 `--calibrate` 多量幾個子網路再擬合一次**（Pi 部分建議和第 10、11 項一起交接） |
 | 10 | **block 時間查找表**：`uv run python -m utils.perf`（程式已在 `perf.py`），接進成本模型取代 FLOPs 估計 | **Pi** | 🔁 **交給其他組員**（人選待定）；先裝風扇。交接見下方「第 9–11 項交接」 |
 | 11 | **remat 倍率**：在 Pi 上量 checkpoint k 個 block（k = 0…L−ℓ）的時間倍率和峰值，接進成本模型。程式已有：`SubnetViT.set_checkpoint(k)`、`utils.remat` | Pi | 🔁 **交給其他組員**（人選待定）；先裝風扇，不用等第 1 項。交接見下方「第 9–11 項交接」 |
@@ -185,7 +185,8 @@
 - **Kendall τ-b = 0.71**（對 avg acc 0.64）、**Spearman ρ = 0.88**、top-3 重疊 2/3（代理把 T-l9 排進前 3，完整實驗是 rand1-S-l11）。τ ≥ 0.6 一般算可靠，**代理可以直接用在 NAS**。
 - 代理分不太開完整實驗差 1 個百分點以內的候選（例如 S-l6 / S-l9 互換、T 的三個 ℓ 只差 0.3–1.3 個百分點）；這些差距本來也在 1 個 seed 的雜訊內。
 - 修正前（MPS bug）同樣 6 個官方候選只有 τ = 0.33，主要是 S-l11 的代理分數被 bug 打亂（46.9% / 56.6%，修正後 61.8%）。
-- 時間（Mac M1 8 GB）：代理每個 15–143 s；完整實驗 T 5–14 分、S 11–48 分。B 放不進 8 GB（B-l6 換頁跑了 5.5 小時沒跑完），3 個 B 候選留給 Nano5：`sbatch scripts/nano5/validate_proxy.sbatch --only B-l6 B-l9 B-l11`。B-l9 / B-l11 在 Mac 上估計也跑得完（各約 0.5–2 小時，要先關掉其他程式）。B 本來就放不進 1 GB，NAS 不會選它，補跑只是讓驗證更完整。
+- 時間（Mac M1 8 GB）：代理每個 15–143 s；完整實驗 T 5–14 分、S 11–48 分。B 放不進 8 GB（B-l6 換頁跑了 5.5 小時沒跑完），B 已在 Nano5 補跑（下一點）。
+- **Nano5（H100，2026-12-11，job 524916）11 個候選**：代理每個 2–13 s；完整實驗 T、S、B 都 0–3 分，11 個共 13 分（約 0.22 GPU 小時）。結果：B-l6 86.0 / B-l9 84.7 / S-l6 84.3 / B-l11 84.2 / S-l9 83.1 / rand1-S-l11 80.8 / S-l11 80.4 / T-l11 77.1 / rand0-T-l11 76.7 / T-l9 76.7 / T-l6 75.1%（final）。**τ = 0.75（avg 0.93）、ρ = 0.90、top-3 2/3。** 代理低估 B-l9（代理 65.9 < B-l11 66.9，完整 84.7 > 84.2）；其餘排錯的差距都在 1 個百分點內。T-l9 在 Mac 78.2%、Nano5 76.7%：1 個 seed 加上換硬體就可能差 1.5 個百分點，最終驗證要 3 個 seed。B 準確率最高但放不進 1 GB（B-l11 不 checkpoint 1443 MiB）；B-l11 若凍結層和 buffer 改 INT8 約省 175 MiB，加 checkpoint 可能接近 1 GB（估算，未驗證，見 stretch 的 INT8）。
 - 影響時間的因素（由大到小）：記憶體夠不夠（換頁會慢幾十倍）> 網路寬度（T < S < B，計算量約和寬度平方成正比）> ℓ（越小可訓練層越多）> 批數（代理 20 批、完整 391 批）> 子網路內部設定；另有讀約 12 萬張 PNG 的固定成本（每個完整實驗幾分鐘）。
 - **代理還可以改進的地方**（8 個候選的完整結果已存在 `output/proxy/full/`，換代理設定只要重跑代理、Mac 上一組約 7 分鐘，就能算新的 τ）：
   - 2 個 seed 取平均（目前 1 個 seed 的雜訊約幾個百分點，排錯的都是完整實驗差 1 個百分點內的候選）；
@@ -221,7 +222,7 @@
 - CORe50 不要在 Nano5 上 `curl` 下載：從義大利的伺服器只有約 95 KB/s（5.6 GB 要 17 小時）。改從 Mac 上傳：`sftp -P 2222 <主機帳號>@nano5.nchc.org.tw` → `cd EAI-project/data/core50` → `reput <本機路徑>/core50_128x128.zip`（斷線重連後 `reput` 會續傳）；傳完確認大小 5892103007 再跑 `setup.sh`。port 2222 只接受 sftp。
 - `sbatch` 要在 `~/EAI-project` 裡送（`--output=logs/...` 是相對路徑，送出前 `mkdir -p logs`）。登入節點閒置會被自動登出，不影響已送出的 job。`wallet` 指令目前會壞掉（印亂碼），餘額到 iService 網站看。
 - 腳本：`setup.sh`（登入節點建環境）、`common.sh`（job 共用：CORe50 解壓到節點本機、檢查 CUDA）、`validate_proxy.sbatch`（第 8 項）、`lr_sweep.sbatch`（第 13 項，一張 GPU 同時跑 3 個實驗）。
-- 待辦：[x] 登入成功；[x] `setup.sh`（環境、CORe50、supernet 權重，2026-12-11）；[x] 第一個 job（第 13 項，直接用 `normal`，沒先 `dev` 試跑）；🟡 11 個候選全部在 Nano5 重跑（含 B，job 524885，2026-12-11 送出）。
+- 待辦：[x] 登入成功；[x] `setup.sh`（環境、CORe50、supernet 權重，2026-12-11）；[x] 第一個 job（第 13 項，直接用 `normal`，沒先 `dev` 試跑）；[x] 11 個候選全部在 Nano5 重跑（含 B，job 524916；第一次 524885 因 `/tmp` 清理失敗，已修）。
 
 **M2（W3–4）：NAS 和 Pi 端到端**（2026-12-09 規劃；第 10、11 項交給其他組員，下面不等它們的先做）
 
@@ -229,8 +230,8 @@
 |---|---|---|---|
 | 12 | **決定讓 S 可行的做法**：照第 9 項公式，batch 128 下 S 任何 ℓ 都超過 1 GB，NAS 等於只在 tiny 裡搜。比較 batch 64、buffer FP16 或 750 筆、Learn mode 不合併成一個大張量、`MALLOC_ARENA_MAX=2`；用 `utils/memory.py` 算各選項的 M，必要時在 Mac 上驗證準確率影響 | Mac | ✅ 完成（2026-12-10，`REPORT-nas.md` §7）：**Learn mode 改成 batch 64 + buffer FP16 + 不合併，已設為預設**（`LearnConfig`、`MemoryModel`、`AnalyticCost`、`LearnMode`）。S-l6 / 9 / 11 都放進 1 GB（1012 k=5 / 951 k=2 / 909 MiB）；完整實驗準確率不變（T-l11 77.1、S-l11 80.3、S-l9 82.7%，batch 128 是 77.5 / 79.6 / 82.2%）。完整結果檔依設定分開存（`output/proxy/full/<hash>-b64-fp16-nc.json`）。**新設定下重驗代理：τ = 0.79（avg 0.86）、ρ = 0.90**，比 batch 128 好；8 個候選完整 final 平均 −0.35 個百分點，T-l6 掉 2.3（77.8 → 75.5%），其餘在 ±0.8 內 |
 | 13 | **修正 MPS bug 後重跑 lr**：S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03，決定預設 lr（NAS 不搜 lr） | Nano5（或 Mac） | ✅ 完成（2026-12-11，Nano5 job 524865，`REPORT-nas.md` §3）：**預設 lr 維持 0.01**。3 個 ℓ 平均 final / avg：lr 0.003 81.6 / 52.7、**0.01 82.6 / 53.2**、0.03 78.4 / 50.2%；0.03 在 ℓ = 6 掉到 75.0%。lr 沒變，代理不用重驗。結果在 `logs/item13/`（同一秒結束的 JSON 互相覆蓋，只剩 4 個；`src/cl.py` 已改成檔名帶 ℓ、lr、seed、pid） |
-| 14 | **Nano5 上線**：登入、`setup.sh`、量實際速度；補 B 的 3 個驗證點（或 11 個全部在 Nano5 重跑，避免和 Mac 結果混用） | Nano5 | 🟡 登入、`setup.sh`、量速度已完成（2026-12-11，見上方「Nano5」）；剩 B 的驗證點 |
-| 15 | （可選）**改進代理**：2 個 seed、第 0 批 100%、30 / 40 批，用現有完整結果比 τ；決定正式的代理設定 | Mac / Nano5 | 第 12 項的新設定已重驗（τ 0.79）；第 13 項 lr 沒變，不用再重驗 |
+| 14 | **Nano5 上線**：登入、`setup.sh`、量實際速度；補 B 的 3 個驗證點（或 11 個全部在 Nano5 重跑，避免和 Mac 結果混用） | Nano5 | ✅ 完成（2026-12-11）：登入、`setup.sh`、量速度；11 個候選（含 B）在 Nano5 重驗代理，τ = 0.75、ρ = 0.90（第 8 項） |
+| 15 | （可選）**改進代理**：2 個 seed、第 0 批 100%、30 / 40 批，用現有完整結果比 τ；決定正式的代理設定 | Mac / Nano5 | 第 12 項的新設定已重驗（Mac τ 0.79；Nano5 含 B τ 0.75）；第 13 項 lr 沒變，不用再重驗。可以先看代理為什麼低估 B-l9 |
 | 16 | **NAS 試跑**（佔位時間模型）：確認流程從頭跑到尾，並累積代理快取（`output/proxy/results.jsonl`，換時間模型後重跑可以直接重用） | Nano5（或 Mac） | 第 12、13、15 項 |
 | 17 | **NAS 正式跑**：換上第 10、11 項的時間模型和第 9 項的 Pi 校正，得到 Pareto 前緣 | Mac / Nano5 | **等第 9（Pi）、10、11 項** |
 | 18 | **前幾名的最終驗證**：Pareto 前緣上約 5 個用 `split_subnet` 匯出；在 Pi 上用 cgroup 1 GB 實測時間和記憶體（含 checkpoint）；在 Nano5 跑完整 NICv2-391 × 3 seed | Pi + Nano5 | 第 17 項 |
@@ -401,7 +402,7 @@
 - **Pi 4 的速度：** 比 Pi 5 慢約 2–3 倍。base paper Table 4 換算，Pi 4 完整微調 DeiT-S 約每秒 1 張；粗估 Learn mode 在 $\ell$ = 6 要約 2 分鐘，$\ell$ = 9 約 1 分鐘。1 分鐘的目標可能要靠較大的 $\ell$ 或較小的子網路才達得到，這也是 NAS 要解決的事。
 - **Pi 4 的記憶體大小：** 待確認。2 GB 版本和 base paper 相同；4 或 8 GB 版本要靠 cgroup 硬性限制。
 - **成本模型的準確度：** block 加總會忽略 runtime 開銷和快取效應，所以最終候選一定要上 Pi 實測。
-- **代理準確率的可靠度：** 第 8 項 τ = 0.71（8 個候選，T / S），可以用；但 1 個 seed 分不開完整實驗差 1 個百分點內的候選。要更準就試 2 個 seed、第 0 批不降採樣或更多批（見「驗證代理」）。
+- **代理準確率的可靠度：** 第 8 項 τ = 0.71（8 個候選，T / S），新的 Learn mode 下 0.79，Nano5 上含 B 的 11 個候選 0.75，可以用；但 1 個 seed 分不開完整實驗差 1 個百分點內的候選。要更準就試 2 個 seed、第 0 批不降採樣或更多批（見「驗證代理」）。
 - **MPS 的數值問題：** PyTorch 2.7.1 MPS 的 LayerNorm 梯度 bug 已繞過（`TRAIN_FIX`），但 Mac 的 MPS 可能還有別的問題；正式的準確率數字以 Nano5（CUDA）為準，同一份比較不要混用 Mac 和 Nano5 的結果。
 - **Rockmate 的 CPU 版：** 在 Pi 上能跑、梯度正確，記憶體問題 12-08 已修好（測試模型和模擬差 2.5%）；還沒在 Learn mode 的大模型上驗證，時間倍率也還沒量（見「Rockmate CPU 移植」）。base paper 作者的 CPU 版已經遺失，只能自己修。NAS 用 checkpoint（2026-12-08 決定、12-10 確認），和論文的設定不一致，報告要說明。
   - 修改只在子模組的工作目錄裡（分支 `cpu-support`，未 commit）。別人 clone 或在 Pi 上要先 `git -C rockmate apply ../patches/rockmate-cpu.patch`，或改用 fork。
