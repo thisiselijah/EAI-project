@@ -648,7 +648,7 @@ def main():
         lc = LearnConfig(batch=a.batch, init_epochs=pc.init_epochs, init_keep=pc.init_keep,
                          buffer_fp16=a.buffer_fp16, concat=a.concat)
         accuracy = CORe50Proxy(pc, lc, a.device, results_file=a.proxy_results or None)
-        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（第 8 項驗證 τ = 0.71）")
+        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（第 8 項驗證：Nano5 上 11 個候選 τ = 0.75、ρ = 0.90）")
     else:
         accuracy = FakeAccuracy()
         print("⚠ 時間估計未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
