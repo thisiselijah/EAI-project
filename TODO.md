@@ -20,7 +20,8 @@
 - [x] `test_cpu.py` 5 項全過
 - [ ] `test_cpu.py` 的峰值測試改用 mallinfo2
 - [x] 量時間倍率和求解時間：PureRotor 1.18 倍，PureRockmate 1.16 倍，跟 checkpoint 差不多（`REPORT.md` §9）
-- [ ] 查 Rockmate 為什麼沒比 checkpoint 快：先量它本身的執行開銷（大預算、不做 remat）
+- [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §9）
+- [ ] 查 checkpoint 為什麼比預期便宜：量每步的 page fault 次數和 `no_grad` 前向時間
 - [ ] Learn mode（AutoFormer-S，ℓ = 9、6）用 Rockmate 壓進 1 GB 每步預算，和 checkpoint 比較
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 

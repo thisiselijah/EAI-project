@@ -185,11 +185,31 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 | checkpoint 3/4 個 block | 305.3 MiB | — | 19.0 s | 1.16 | 不用 |
 
 - **模擬和實測一致。** 換成 batch 128、dim 384 的大模型，Rockmate 的實測峰值跟模擬值只差約 0.5%，`del_base` 修正（§4.2）在大模型上也有效。
-- **Rockmate 沒有比 checkpoint 快。** checkpoint 用更少的記憶體（305 MiB），時間倍率卻差不多（1.16）。照理說 Rockmate 只需要壓到 445.7 MiB，重算應該更少、更快。可能的原因：
-  - Rockmate 逐個 op 用 Python 執行編譯後的程式、管理張量，在 CPU 上有額外開銷；
-  - rkgb 量的 op 時間不準，排程沒有選到最省時間的方案。
+- **Rockmate 沒有比 checkpoint 快。** checkpoint 用更少的記憶體（305 MiB），時間倍率卻差不多（1.16）。照理說 Rockmate 只需要壓到 445.7 MiB，重算應該更少、更快。
 
-  這兩個都還沒驗證。下一步是讓 Rockmate 在不需要 remat 的大預算下執行，量它本身的開銷。
+**時間花在哪裡**（`diag_overhead.py`，逐個 op 計時，同一個模型）
+
+| 做法 | 每步時間 | 倍率 |
+|---|---|---|
+| PyTorch | 16.46 s | 1.00 |
+| PureRotor，預算 64 GiB（不重算） | 16.82 s | 1.02 |
+| PureRotor，預算 50% | 19.38 s | 1.18 |
+
+| PureRotor 的 op（每步） | 個數 | 實測 | rkgb 預估 |
+|---|---|---|---|
+| 前向 | 59 | 5.26 s | 5.02 s |
+| 反向 | 59 | 11.38 s | 11.15 s |
+| 刪除張量 | 168 | 0.15 s | 0 |
+| 預算 50% 時重算的前向 | 36 | 3.02 s | 2.96 s |
+
+- **Rockmate 本身的開銷只有約 2%。** op 之外的 Python 和 autograd 銜接每步只有 0.02 s。
+- **rkgb 預估的 op 時間很準**，整體差 2–5%，單一 op 也對得上（例如 `BWD linear` 預估 674 ms、實測 677 ms）。
+- **18% 就是重算本身。** 預算 50% 時重算了 59 個前向 op 中的 36 個，花 3.02 s，等於多出來的時間。Rockmate 的行為符合它的模型。
+- **反而是 checkpoint 比預期便宜。** 3/4 個 block 重算約 3/4 的前向，照計算量應多約 3.8 s，實際只多 2.6 s。推測（未驗證）：
+  - CPU 上配置記憶體有成本：大張量由 glibc 用 mmap 配置，每一步都要重新觸發 page fault、把新分頁清零，峰值越大成本越高。rkgb 的時間模型沒有算這部分。
+  - checkpoint 第一次前向在 `no_grad` 下跑，可能比較快。
+
+  下一步：量每種做法每步的 page fault 次數（`getrusage` 的 `ru_minflt`），以及 `no_grad` 前向的時間。
 - 求解時間是從總耗時扣掉前後量測時間估出來的；每次量測的基準時間浮動約 1%（16.4–16.7 s）。
 - checkpoint 只能以 block 為單位：2 個 block 超過預算，3 個又低於預算很多。
 
@@ -197,9 +217,9 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 
 - **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
 - **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§9）。
-- **Rockmate 在 CPU 上的時間還不理想（§9）：** 時間倍率 1.16–1.18，沒有比 checkpoint 好，原因待查。
+- **Rockmate 在 CPU 上的時間（§9）：** 時間倍率 1.16–1.18，沒有比 checkpoint 好。Rockmate 本身的開銷只有約 2%，op 時間預估也準，多出的時間就是重算；反而是 checkpoint 比照計算量預期的便宜，推測和配置記憶體的成本有關。
 - **Rockmate 接下來要做的：**
-  - 量 Rockmate 本身的執行開銷（大預算、不做 remat）。
+  - 驗證配置記憶體（page fault）和 `no_grad` 前向對時間的影響。如果記憶體成本確實顯著，rkgb 的時間模型要加上這一項。
   - 套到 Learn mode（AutoFormer-S，ℓ = 9、6），看能不能壓進 1 GB 的每步預算。
 - 樹莓派已經裝上風扇，從 §9 開始的時間是正式數據；§7、§8 的時間要重量。
 - 待辦清單見 `TODO.md`。
