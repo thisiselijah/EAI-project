@@ -224,6 +224,9 @@ def main():
     ap.add_argument("--random", type=int, default=2, help="除了官方 9 個以外再加幾個隨機 genome")
     ap.add_argument("--only", nargs="+", help="只處理這些候選名稱（例如 T-l9 rand0-T-l11）")
     ap.add_argument("--proxy-batches", type=int, default=20)
+    ap.add_argument("--proxy-init-keep", type=float, default=0.25, help="代理第 0 批留多少影格（完整實驗是 1.0）")
+    ap.add_argument("--proxy-seeds", type=int, nargs="+",
+                    help="代理用哪些 seed，分數取平均（預設只用 --seed）；完整實驗和隨機候選仍用 --seed")
     ap.add_argument("--proxy-results", default=os.path.join(OUT_DIR, "results.jsonl"))
     ap.add_argument("--eval-every", type=int, default=30, help="完整實驗每幾批評估一次（只影響 avg acc）")
     ap.add_argument("--seed", type=int, default=0)
@@ -237,35 +240,47 @@ def main():
     import_existing(learn, a.seed)
 
     rows = [{"name": n, "genome": g} for n, g in cands]
-    proxy = None
-    if a.stage in ("all", "proxy") or a.list:
-        if not a.list:
-            from src.proxy import CORe50Proxy, ProxyConfig
+    seeds = a.proxy_seeds or [a.seed]
 
-            proxy = CORe50Proxy(ProxyConfig(batches=a.proxy_batches, seed=a.seed), None, a.device,
-                                results_file=a.proxy_results or None)
-
-    # 代理分數：先讀 JSONL 快取，需要時再算
-    cached = {}
-    if a.proxy_results and os.path.exists(a.proxy_results):
+    def pcfg(sd):
         from src.proxy import ProxyConfig
 
-        tag = ProxyConfig(batches=a.proxy_batches, seed=a.seed).key(
-            LearnConfig(init_epochs=ProxyConfig.init_epochs, init_keep=ProxyConfig.init_keep))
-        with open(a.proxy_results) as f:
-            for line in f:
-                r = json.loads(line)
-                if r.get("tag") == tag:
-                    cached[r["key"]] = r
-    for r in rows:
-        g = r["genome"]
-        if proxy is not None:
-            t0 = time.time()
-            p = proxy.evaluate(g)
-            print(f"[代理] {r['name']:16s} {p['proxy'] * 100:5.1f}%  （{time.time() - t0:.0f} s）", flush=True)
+        return ProxyConfig(batches=a.proxy_batches, init_keep=a.proxy_init_keep, seed=sd)
+
+    # 代理分數：每個 seed 先讀 JSONL 快取，需要時再算；多個 seed 取平均
+    compute = a.stage in ("all", "proxy") and not a.list
+    per_seed = {r["name"]: [] for r in rows}
+    for sd in seeds:
+        cfg = pcfg(sd)
+        if compute:
+            from src.proxy import CORe50Proxy
+
+            proxy = CORe50Proxy(cfg, None, a.device, results_file=a.proxy_results or None)
         else:
-            p = cached.get(g.key())
-        r["proxy"] = p["proxy"] if p else None
+            proxy, cached = None, {}
+            if a.proxy_results and os.path.exists(a.proxy_results):
+                tag = cfg.key(LearnConfig(init_epochs=cfg.init_epochs, init_keep=cfg.init_keep))
+                with open(a.proxy_results) as f:
+                    for line in f:
+                        r = json.loads(line)
+                        if r.get("tag") == tag:
+                            cached[r["key"]] = r
+        for r in rows:
+            g = r["genome"]
+            if proxy is not None:
+                t0 = time.time()
+                p = proxy.evaluate(g)
+                print(f"[代理] {r['name']:16s} seed {sd}  {p['proxy'] * 100:5.1f}%  （{time.time() - t0:.0f} s）", flush=True)
+            else:
+                p = cached.get(g.key())
+            per_seed[r["name"]].append(p)
+        del proxy
+    for r in rows:
+        ps = per_seed[r["name"]]
+        ok = all(p is not None for p in ps)
+        r["proxy"] = sum(p["proxy"] for p in ps) / len(ps) if ok else None
+        r["proxy_seeds"] = [p["proxy"] for p in ps] if ok else None
+        r["proxy_s"] = sum(p.get("total_s", 0) for p in ps) if ok else None
 
     device = pick_device(a.device)
     for r in rows:
@@ -287,6 +302,11 @@ def main():
         return
 
     out = report(rows)
+    t = [r["proxy_s"] for r in rows if r.get("proxy_s") is not None]
+    if t:
+        out["proxy_seconds"] = sum(t)
+        print(f"代理設定：{a.proxy_batches} 批、第 0 批 {a.proxy_init_keep:g}、seed {seeds}；"
+              f"代理總時間 {sum(t):.0f} s（每個候選平均 {sum(t) / len(t):.1f} s）")
     os.makedirs(OUT_DIR, exist_ok=True)
     path = os.path.join(OUT_DIR, time.strftime("validation_%Y%m%d-%H%M%S.json"))
     with open(path, "w") as f:
