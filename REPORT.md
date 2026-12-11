@@ -149,7 +149,7 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 - **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–213 MiB**，對應 TODO 的樹莓派測試第 4 項。
 - 凍結段前向（batch 128）的峰值約 139 MiB，三種 ℓ 都差不多。
 - **公式會低估實際用量。** ℓ = 11 照公式總共約 990 MiB，但實際最高 RSS 是 1164 MiB，多出約 170 MiB。這是 glibc malloc 釋放後沒還給系統的部分、各執行緒的 arena 等。在 1 GB 的 cgroup 下，ℓ = 11 很可能被 OOM，記憶體公式要校正這個常數項。
-- **時間只能當上限看。** 這輪量測時溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。
+- **時間只能當上限看。** 這輪量測時還沒有風扇，溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。裝了風扇之後要重量（§9）。
 
 ## 8. Learn mode 加上 checkpoint（量測中斷，只完成部分）
 
@@ -164,13 +164,42 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 - 這次 runtime 量到 245.5 MiB（§7 是 211–213 MiB），每步預算因此從 528.6 降到 494.3 MiB。runtime 會浮動，公式要留餘裕。
 - 還沒量：ℓ = 9 的 k = 2–4，ℓ = 6 的 k = 0–7。
 
-## 9. 結論與後續
+## 9. 裝上風扇後的 remat 時間
+
+日期：2026-12-12。§7、§8 的時間是沒有風扇時量的，只能當上限看；從這一節開始的時間是正式數據。
+
+**風扇效果**
+- 四核滿載跑 5 分鐘（1024×1024 矩陣乘法）：溫度 30 秒內升到約 55°C，之後穩定在 56–58°C。
+- 時脈一直是 1800 MHz，`throttled=0x0`，沒有降頻。沒風扇時是 79–81°C，而且有降頻。
+- 實際效能約 29.3 GFLOP/s（FP32 矩陣乘法），可以當「有效 GFLOPS」的參考值。
+
+**remat 的時間倍率**
+
+`python -m utils.remat --budget-ratio 0.5`：4 個 DeiT-S 結構的 block（dim 384，6 heads），batch 128，65 tokens，預算是原本峰值的 50%（445.7 MiB）。全程 38.9–55.0°C，沒有降頻。
+
+| 做法 | 峰值 | 模擬峰值 | 每步時間 | 時間倍率 | 建構加求解（約） |
+|---|---|---|---|---|---|
+| 不做 remat | 891.3 MiB | — | 16.6 s | 1.00 | — |
+| PureRotor | 443.5 MiB | 441.4 MiB | 19.6 s | 1.18 | 4.8 分鐘 |
+| PureRockmate | 443.9 MiB | 441.9 MiB | 19.2 s | 1.16 | 8.4 分鐘 |
+| checkpoint 3/4 個 block | 305.3 MiB | — | 19.0 s | 1.16 | 不用 |
+
+- **模擬和實測一致。** 換成 batch 128、dim 384 的大模型，Rockmate 的實測峰值跟模擬值只差約 0.5%，`del_base` 修正（§4.2）在大模型上也有效。
+- **Rockmate 沒有比 checkpoint 快。** checkpoint 用更少的記憶體（305 MiB），時間倍率卻差不多（1.16）。照理說 Rockmate 只需要壓到 445.7 MiB，重算應該更少、更快。可能的原因：
+  - Rockmate 逐個 op 用 Python 執行編譯後的程式、管理張量，在 CPU 上有額外開銷；
+  - rkgb 量的 op 時間不準，排程沒有選到最省時間的方案。
+
+  這兩個都還沒驗證。下一步是讓 Rockmate 在不需要 remat 的大預算下執行，量它本身的開銷。
+- 求解時間是從總耗時扣掉前後量測時間估出來的；每次量測的基準時間浮動約 1%（16.4–16.7 s）。
+- checkpoint 只能以 block 為單位：2 個 block 超過預算，3 個又低於預算很多。
+
+## 10. 結論與後續
 
 - **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
-- **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過。
+- **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§9）。
+- **Rockmate 在 CPU 上的時間還不理想（§9）：** 時間倍率 1.16–1.18，沒有比 checkpoint 好，原因待查。
 - **Rockmate 接下來要做的：**
-  - 在樹莓派上量修正後的時間倍率和求解時間。時間數據等裝了風扇再正式量。
+  - 量 Rockmate 本身的執行開銷（大預算、不做 remat）。
   - 套到 Learn mode（AutoFormer-S，ℓ = 9、6），看能不能壓進 1 GB 的每步預算。
-  - 原本推測要改 rkgb 的 CPU op 記憶體量測、讓 autograd 存的張量也交給 Rockmate 管理，目前看來不需要；大模型上如果模擬和實測又出現差距再處理。
-- **樹莓派目前沒有風扇**，時間數據都只能算暫定；記憶體數據不受影響。
-- 待辦清單見 `TODO.md` 的「Rockmate CPU 移植」。
+- 樹莓派已經裝上風扇，從 §9 開始的時間是正式數據；§7、§8 的時間要重量。
+- 待辦清單見 `TODO.md`。

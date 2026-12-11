@@ -6,7 +6,7 @@
 
 **樹莓派環境**
 - [x] 樹莓派 4 8 GB，64 位元 OS（aarch64）
-- [ ] 裝風扇（目前沒有，量測時到 80°C 並降頻；裝好前時間數據都算暫定）
+- [x] 裝風扇（滿載穩定在 56–58°C，不降頻）
 - [x] memory cgroup
 - [x] build-essential、clone、套用 Rockmate patch、`uv sync --extra remat`
 - [x] PyTorch 能跑（所有平台固定 torch 2.7.1）
@@ -19,7 +19,8 @@
 - [x] 修正 `del_base`，linear 輸出的 base 沒被釋放（峰值 208.5 → 114.0 MiB，和模擬差 2.5%）
 - [x] `test_cpu.py` 5 項全過
 - [ ] `test_cpu.py` 的峰值測試改用 mallinfo2
-- [ ] 量時間倍率和求解時間（裝風扇後）
+- [x] 量時間倍率和求解時間：PureRotor 1.18 倍，PureRockmate 1.16 倍，跟 checkpoint 差不多（`REPORT.md` §9）
+- [ ] 查 Rockmate 為什麼沒比 checkpoint 快：先量它本身的執行開銷（大預算、不做 remat）
 - [ ] Learn mode（AutoFormer-S，ℓ = 9、6）用 Rockmate 壓進 1 GB 每步預算，和 checkpoint 比較
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
