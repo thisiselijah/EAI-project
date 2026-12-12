@@ -24,7 +24,7 @@
 - [x] 排程檢查（`utils/sched_check.py`）：張量依賴、預算、洩漏、反向 op 次數；故意改壞的排程都抓得到；梯度和 PyTorch 一致；逐 op 實測和模擬差 ≤ 1.6 MiB。`apply_remat` 每次建好排程都會自動檢查
 - [x] 排程快取：計算圖、op 實測結果和排程存到 `outputs/remat_cache`，同樣的結構不用重新建構和求解
 - [x] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進每步預算：峰值 344 / 304 MiB ≤ 預算 345 / 309 MiB，檢查和梯度全過（`utils/learn_rockmate.py`）
-- [ ] 整個 process 壓進 1 GB：VmHWM 1103 / 1252 MiB，超出 79 / 228 MiB；查是不是 Rockmate 載入後的計算圖物件
+- [x] 整個 process 壓進 1 GB：VmHWM 979 / 988 MiB（快取不存權重；每步預算扣掉 Rockmate 常駐 62 / 77–90 MiB，`REPORT.md` §8）
 - [ ] 排除樹莓派電壓不足（官方電源，滿載時 `Undervoltage detected!`），再重量 ℓ = 6 的時間
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
@@ -40,8 +40,8 @@
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
 - [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
 - [ ] 校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2]
-- [ ] 驗收：成本模型在沒用來校正的子網路（約 20 個）上，記憶體和時間誤差 ≤ 15%，並報告預測和實測的 Kendall τ（`REPORT.md` §8）
-- [ ] 查證 `REPORT.md` §8 引用的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）的做法和數字
+- [ ] 驗收：成本模型在沒用來校正的子網路（約 20 個）上，記憶體和時間誤差 ≤ 15%，並報告預測和實測的 Kendall τ（`REPORT.md` §9）
+- [ ] 查證 `REPORT.md` §9 引用的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）的做法和數字
 
 ## NAS 和持續學習
 
@@ -67,3 +67,11 @@
 - [ ] INT8 buffer 和凍結層、latent 壓縮
 - [ ] 能耗量測（USB 功率計）
 - [ ] 拿到 FLORA supernet 的話，換成低秩搜尋空間再跑一次
+
+| 順序 | 要量什麼 |
+| :---: | :--- | 
+| 1 | Learn mode + Rockmate 能不能跑 | 
+| 2 | block 時間查找表 |  
+| 3 | Rockmate 時間倍率 |
+| 4 | 記憶體公式校正 |
+
