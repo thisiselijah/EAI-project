@@ -23,15 +23,18 @@
 - [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §7）
 - [x] 排程檢查（`utils/sched_check.py`）：張量依賴、預算、洩漏、反向 op 次數；故意改壞的排程都抓得到；梯度和 PyTorch 一致；逐 op 實測和模擬差 ≤ 1.6 MiB。`apply_remat` 每次建好排程都會自動檢查
 - [x] 排程快取：計算圖、op 實測結果和排程存到 `outputs/remat_cache`，同樣的結構不用重新建構和求解
-- [ ] Learn mode（AutoFormer-S，ℓ = 9、6）用 Rockmate 壓進 1 GB 每步預算
+- [ ] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進 1 GB 每步預算
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
 **子網路與成本模型**
-- [ ] 通用子網路建構和匯出：任意 genome（三個 supernet）→ 獨立 ViT，驗證輸出一致；DeiT-S / -B 用同樣的 Frozen / Plastic 切法
+- [x] 通用子網路建構和匯出：任意 genome（三個 supernet）→ 獨立 ViT（`utils/subnet_split.py`、`autoformer_cl/export_subnet.py`）
+- [ ] DeiT-S / -B 用同樣的 Frozen / Plastic 切法
 - [ ] 匯出的子網路權重和參考輸出傳到樹莓派
 - [ ] AutoFormer 在 128×128 的準確率（ImageNet val 子集）
-- [ ] 記憶體公式：權重、梯度、optimizer、activation、buffer，用樹莓派實測校正 runtime 和 malloc 額外用量（約 170 MiB）
-- [ ] block 時間查找表（樹莓派，裝風扇後）
+- [x] 記憶體公式（`utils/memory.py`，Mac 部分）
+- [ ] 記憶體公式在樹莓派上校正：`uv run python -m utils.memory --calibrate`，再 `--fit-pi`
+- [ ] block 時間查找表（樹莓派，batch 64）：`uv run python -m utils.perf`，交 JSON / CSV 給 `src/nas.py` 的 `AnalyticCost`
+- [ ] Rockmate 時間倍率接進成本模型：`AnalyticCost.remat()` 改成 Rockmate（給定預算 → 峰值和時間），先和 brain 對介面
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
 - [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
 - [ ] 校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2]
@@ -40,10 +43,10 @@
 
 ## NAS 和持續學習
 
-- [ ] NAS 骨架（`src/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T
-- [ ] 持續學習核心：CORe50（128×128）、NICv2-391 串流、reservoir buffer（1500 筆）、SLDA、評估指標
-- [ ] baselines：naive fine-tune、完整 latent replay、SLDA、FSA + SLDA
-- [ ] 代理準確率，用約 10 個候選驗證排名相關性（Kendall τ）
+- [x] NAS 骨架（`src/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T
+- [x] 持續學習核心：CORe50（128×128）、NICv2-391 串流、reservoir buffer（1500 筆）、SLDA、評估指標（`src/cl.py`）
+- [ ] baselines：FSA + SLDA（naive fine-tune、latent replay、SLDA 已完成）
+- [x] 代理準確率（`src/proxy.py`），11 個候選驗證排名相關性：Kendall τ = 0.75（`REPORT-nas.md`）
 - [ ] 跑演化 NAS，產出 Pareto 前緣
 - [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Colab 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉

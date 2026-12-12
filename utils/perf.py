@@ -5,7 +5,7 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
 函式庫（給 remat.py、NAS 的成本模型和 Pi 端量測共用）：`from utils.perf import measure_step, step_budget`
 
   measure_step()   一次訓練步（forward + backward）的峰值記憶體和每步時間
-  peak_memory()    任意函式執行期間的淨增配置和峰值配置（glibc mallinfo2 取樣，只支援 Linux）
+  peak_memory()    任意函式執行期間的淨增配置和峰值配置（取樣 malloc 統計：Linux mallinfo2、macOS malloc_zone_statistics）
   resident_bytes() 訓練時常駐的模型記憶體：參數 + 梯度 + optimizer 狀態
   step_budget()    把總預算（例如 1 GB）換算成一次訓練步可用的預算
   measure_module() 單一模組的前向（no_grad）、訓練、SGD 時間和 activation 峰值（取中位數）
@@ -25,7 +25,7 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
       fwd_nograd_ms  凍結段：只做前向（no_grad），決定 Learn mode 算 latent 的時間
       train_ms       可訓練段：前向 + 反向，決定 T_train
       sgd_ms         這個 block 的參數做一次 SGD（momentum）更新
-      peak_act_mib   一次訓練步額外配置的峰值（activation + 暫存），只在 Linux 上量得到
+      peak_act_mib   一次訓練步額外配置的峰值（activation + 暫存），Linux 和 macOS 量得到（Mac 約比 Pi 高 2%）
   - 固定成本：patch embedding（前向）、norm + pooling + 分類頭（前向 + 反向），依 embed 維度量
 
 量測的是「實體化後的獨立 block」（一般 nn.Linear / nn.LayerNorm），也就是部署到 Pi 上的形狀，
@@ -121,24 +121,48 @@ class _MallInfo2(ctypes.Structure):
         "fsmblks", "uordblks", "fordblks", "keepcost")]
 
 
-_mallinfo2 = None
+class _MallocStats(ctypes.Structure):  # macOS malloc_statistics_t
+    _fields_ = [("blocks_in_use", ctypes.c_uint), ("size_in_use", ctypes.c_size_t),
+                ("max_size_in_use", ctypes.c_size_t), ("size_allocated", ctypes.c_size_t)]
+
+
+_malloc_bytes_impl = None
+
+
+def _init_malloc_bytes():
+    if sys.platform == "darwin":
+        # macOS：malloc_zone_statistics(NULL) 是所有 malloc zone 使用中的 bytes。
+        # 在 Mac 上量 AutoFormer-S 的訓練步峰值，和 Pi 的 mallinfo2 只差 +1.5–2.2%（utils/memory.py）。
+        f = ctypes.CDLL("/usr/lib/libSystem.B.dylib").malloc_zone_statistics
+        f.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MallocStats)]
+
+        def impl():
+            st = _MallocStats()
+            f(None, ctypes.byref(st))
+            return st.size_in_use
+        return impl
+    try:
+        f = ctypes.CDLL("libc.so.6").mallinfo2
+    except (OSError, AttributeError) as e:
+        raise RuntimeError("記憶體量測只支援 Linux（glibc ≥ 2.33 的 mallinfo2）和 macOS") from e
+    f.restype = _MallInfo2
+
+    def impl():
+        m = f()
+        return m.uordblks + m.hblkhd
+    return impl
 
 
 def malloc_bytes() -> int:
     """
-    目前 malloc 配置中的 bytes（glibc mallinfo2：arena 裡使用中的 + mmap 的）。
-    PyTorch 的 CPU 張量都經過 malloc。只支援 Linux（glibc ≥ 2.33）。
+    目前 malloc 配置中的 bytes。PyTorch 的 CPU 張量都經過 malloc。
+      Linux：glibc mallinfo2（arena 裡使用中的 + mmap 的），需要 glibc ≥ 2.33
+      macOS：malloc_zone_statistics（所有 zone 使用中的）
     """
-    global _mallinfo2
-    if _mallinfo2 is None:
-        try:
-            f = ctypes.CDLL("libc.so.6").mallinfo2
-        except (OSError, AttributeError) as e:
-            raise RuntimeError("記憶體量測只支援 Linux（需要 glibc ≥ 2.33 的 mallinfo2）") from e
-        f.restype = _MallInfo2
-        _mallinfo2 = f
-    m = _mallinfo2()
-    return m.uordblks + m.hblkhd
+    global _malloc_bytes_impl
+    if _malloc_bytes_impl is None:
+        _malloc_bytes_impl = _init_malloc_bytes()
+    return _malloc_bytes_impl()
 
 
 def peak_memory(fn: Callable, *args, interval: float = 0.0002):
@@ -405,7 +429,7 @@ def timed(fn, warmup, iters):
 
 
 def peak_act(fn):
-    """一次訓練步額外配置的峰值（MiB）；不是 Linux 就回傳空值"""
+    """一次訓練步額外配置的峰值（MiB）；量不到（非 Linux / macOS）就回傳空值"""
     try:
         malloc_bytes()
     except RuntimeError:
