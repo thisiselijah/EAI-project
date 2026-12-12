@@ -261,13 +261,57 @@
 4. **說明跟論文的差異：** 論文每個候選都直接量，我們因為樹莓派太慢改用查表，並附上第 1、2 點的驗證結果。
 5. **block 之間的效應：** 如果驗收時誤差主要來自 page fault（§7），查表要加上峰值記憶體的修正項，或改用預測模型（像 HAT）。
 
-## 10. 結論與後續
+## 10. batch 64 的 block 時間查找表
+
+日期：2026-12-12。換好電源後，在 cgroup `MemoryMax=1G`、不准用 swap 下量：
+
+```
+systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 .venv/bin/python -m utils.perf --batch 64 --fwd-batch 60
+```
+
+- 可訓練段 batch 64，凍結段前向 batch 60（Learn mode 一次算 60 張新影像的 latent）。每種 block 暖身 3 次、計時 10 次取中位數。
+- 搜尋空間的 57 種 block，加上官方 AutoFormer-T 用到的 tiny mlp 3.0（6 種，搜尋空間沒有），以及每種 embed 的 patch embedding 和分類頭，共 81 列。量之前先用 `--verify` 確認獨立 block 和 AutoFormer 的 block 輸出一致（誤差 0）。
+- 81 列全部 `throttled=0x0`、時脈 1800 MHz、41–63°C，期間沒有電壓不足。
+- 數據：`output/block_lut/caatlab_20261212-172306.csv`，環境紀錄在同名的 `.json`（補量 mlp 3.0 那次另存 `.resume-*.json`）。
+
+**每種 block 的時間（中位數）**
+
+| supernet | 訓練一步（前向 + 反向） | 凍結段前向（batch 60） | SGD | activation 峰值 |
+|---|---|---|---|---|
+| tiny | 0.91 s | 0.27 s | 7 ms | 78 MiB |
+| small | 2.03 s | 0.60 s | 18 ms | 130 MiB |
+| base | 4.16 s | 1.32 s | 37 ms | 198 MiB |
+
+**和直接量的對照（AutoFormer-S，不做 remat）**：把官方子網路每個 block 的時間加起來，和 §8 的 Learn mode 實測比。
+
+| | 查找表加總 | 實測 | 差 |
+|---|---|---|---|
+| ℓ = 9 每步 | 9.17 s | 8.9 s | +3% |
+| ℓ = 6 每步 | 15.55 s | 15.1 s（電壓不足期間量的） | +3% |
+| ℓ = 9 凍結段 | 92 ms／張 | 99 ms／張 | −7% |
+| ℓ = 6 凍結段 | 61 ms／張 | 64 ms／張 | −5% |
+
+都在驗收標準 15% 以內；正式驗收還要在沒用來校正的子網路（約 20 個）上做（TODO）。
+
+**官方子網路學一個新物件的時間**（不做 remat；12 步加 60 張凍結段。做 Rockmate 還要乘上時間倍率，ℓ = 9 實測約 ×1.2）
+
+| | ℓ = 11 | ℓ = 9 | ℓ = 6 |
+|---|---|---|---|
+| AutoFormer-T | 20 s | 38 s | 64 s |
+| AutoFormer-S | 60 s | 116 s | 190 s |
+| AutoFormer-B | 165 s | 262 s | 408 s |
+
+- 在 NAS 目前的 60 s 上限內的，只有 T 的 ℓ = 11、9，和剛好壓線的 S ℓ = 11。上限不改的話，NAS 幾乎只能選 T，或只訓練最後 1–2 層的 S。
+- AutoFormer-T 的 mlp 3.0 補量前用 3.5、4.0 線性外插，和實測差不到 1%。
+
+## 11. 結論與後續
 
 - **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。`torch.utils.checkpoint` 只在 Rockmate 修不好時當備案。
 - **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§7）。
 - **Rockmate 在 CPU 上的時間（§7）：** 預算 50% 時時間倍率 1.16–1.18。Rockmate 本身的開銷只有約 2%，op 時間預估誤差 2–5%，多出的時間就是重算。
 - **Learn mode 加 Rockmate 壓進了 1 GiB（§8）：** AutoFormer-S ℓ = 9、6 在 cgroup `MemoryMax=1G`、不准用 swap 下跑得動，cgroup 峰值 962 / 896 MiB。每步預算要扣掉 Rockmate 自己的常駐記憶體（約 60–90 MiB）。
 - **時間：** 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過 NAS 目前的 60 s 上限，要和組員討論上限或 Learn mode 的設定。
+- **block 時間查找表（§10）：** batch 64、81 列都沒有降頻。加總估計 AutoFormer-S 的每步時間只差 +3%，凍結段 −5 至 −7%。照查找表，三個官方子網路只有 T 的 ℓ = 11、9 和 S ℓ = 11 在 60 s 內。
 - **Rockmate 接下來要做的：**
   - 沒有降頻的情況下重量 PyTorch 原生的每步時間，算出準確的時間倍率。
   - 把 Rockmate 的常駐記憶體和時間倍率接進成本模型（和 brain 對 `AnalyticCost.remat()` 的介面）。

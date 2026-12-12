@@ -37,7 +37,8 @@
 - [ ] AutoFormer 在 128×128 的準確率（ImageNet val 子集）
 - [x] 記憶體公式（`utils/memory.py`，Mac 部分）
 - [ ] 記憶體公式在樹莓派上校正：`uv run python -m utils.memory --calibrate`，再 `--fit-pi`
-- [ ] block 時間查找表（樹莓派，batch 64）：`uv run python -m utils.perf`，交 JSON / CSV 給 `src/nas.py` 的 `AnalyticCost`
+- [x] block 時間查找表（樹莓派，batch 64）：`output/block_lut/caatlab_20261212-172306.csv`，81 列沒有降頻，AutoFormer-S 每步加總只差 +3%（`REPORT.md` §10）
+- [ ] `src/nas.py` 的 `AnalyticCost` 讀查找表
 - [ ] Rockmate 時間倍率接進成本模型：`AnalyticCost.remat()` 改成 Rockmate（給定預算 → 峰值和時間），先和 brain 對介面
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
 - [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈

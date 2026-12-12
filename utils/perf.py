@@ -20,7 +20,7 @@ perf.py：在 CPU（Mac / Raspberry Pi）上量訓練的記憶體和時間、做
 命令列：block 時間查找表（在 Pi 4 上量 AutoFormer 每種 block 的時間）
 
 成本模型用「把子網路每個 block 的時間加總」估計 T_train，所以要先量每種 block：
-  - 搜尋空間：tiny / small / base 三個 supernet，block 由 (embed, mlp ratio, heads) 決定，共 57 種
+  - 搜尋空間：tiny / small / base 三個 supernet，block 由 (embed, mlp ratio, heads) 決定，共 57 種，另加官方 AutoFormer-T 用到的 tiny mlp 3.0（6 種）
   - 每種 block 量兩種時間（輸入 128×128 → 65 tokens）：
       fwd_nograd_ms  凍結段：只做前向（no_grad），決定 Learn mode 算 latent 的時間
       train_ms       可訓練段：前向 + 反向，決定 T_train
@@ -35,7 +35,7 @@ pre-norm、每個 head 64 維、K / V 各一組 2D 相對位置編碼、GELU）�
 用法（在 EAI-project 根目錄）：
   uv run python -m utils.perf --verify           # 先驗證獨立 block 和 AutoFormer 逐值一致
   uv run python -m utils.perf --quick            # 每個 supernet 只量 1 種 block，試跑
-  uv run python -m utils.perf                    # 全部 57 種 block + 固定成本
+  uv run python -m utils.perf                    # 全部 63 種 block + 固定成本
   # 正式量測：限制 1 GB、關掉 swap（Pi 是 8 GB 版，不限制的話數字沒有意義）
   sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER \
       $HOME/.local/bin/uv run python -m utils.perf
@@ -80,7 +80,8 @@ MAX_REL = 14  # 相對位置編碼的最大距離（官方設定）
 # Cream/AutoFormer/experiments/supernet/supernet-{T,S,B}.yaml
 SUPERNETS = {
     "tiny": dict(super=dict(embed=256, mlp=4.0, heads=4),
-                 embed=[192, 216, 240], mlp=[3.5, 4.0], heads=[3, 4]),
+                 # 搜尋空間的 mlp 只有 3.5、4.0；3.0 是為了官方 AutoFormer-T（有幾層用 3.0）
+                 embed=[192, 216, 240], mlp=[3.0, 3.5, 4.0], heads=[3, 4]),
     "small": dict(super=dict(embed=448, mlp=4.0, heads=7),
                   embed=[320, 384, 448], mlp=[3.0, 3.5, 4.0], heads=[5, 6, 7]),
     "base": dict(super=dict(embed=640, mlp=4.0, heads=10),
