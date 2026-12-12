@@ -34,24 +34,34 @@ HEAD_DIM = 64
 class RelPos2D(nn.Module):
     """AutoFormer 的 2D 相對位置編碼：依 token 之間的列、行距離查表後相加（CLS token 用第 0 列）。"""
 
-    def __init__(self, head_dim, max_rel=14):
+    def __init__(self, head_dim, max_rel=14, n_tokens=65):
         super().__init__()
         self.max_rel = max_rel
         self.table_v = nn.Parameter(torch.zeros(2 * max_rel + 2, head_dim))
         self.table_h = nn.Parameter(torch.zeros(2 * max_rel + 2, head_dim))
+        # 預設 token 數的索引存成 buffer（不進 state_dict）：torch.export / Rockmate（rkgb）追蹤時
+        # 才認得它；放在 Python dict 裡會被當成來路不明的常數，rkgb 建圖失敗。
+        dv, dh = self._compute(n_tokens, "cpu")
+        self.register_buffer("index_v", dv, persistent=False)
+        self.register_buffer("index_h", dh, persistent=False)
         self._cache = {}
 
+    def _compute(self, n_tokens, device):
+        n = n_tokens - 1                    # 去掉 CLS token
+        side = int(n ** 0.5)
+        r = torch.arange(n, device=device)
+        dv = (r[None, :] // side - r[:, None] // side).clamp(-self.max_rel, self.max_rel) + self.max_rel + 1
+        dh = (r[None, :] % side - r[:, None] % side).clamp(-self.max_rel, self.max_rel) + self.max_rel + 1
+        dv = F.pad(dv, (1, 0, 1, 0), value=0).long()
+        dh = F.pad(dh, (1, 0, 1, 0), value=0).long()
+        return dv, dh
+
     def _index(self, n_tokens, device):
+        if n_tokens == self.index_v.shape[0]:
+            return self.index_v, self.index_h
         key = (n_tokens, device)
         if key not in self._cache:
-            n = n_tokens - 1                    # 去掉 CLS token
-            side = int(n ** 0.5)
-            r = torch.arange(n, device=device)
-            dv = (r[None, :] // side - r[:, None] // side).clamp(-self.max_rel, self.max_rel) + self.max_rel + 1
-            dh = (r[None, :] % side - r[:, None] % side).clamp(-self.max_rel, self.max_rel) + self.max_rel + 1
-            dv = F.pad(dv, (1, 0, 1, 0), value=0).long()
-            dh = F.pad(dh, (1, 0, 1, 0), value=0).long()
-            self._cache[key] = (dv, dh)
+            self._cache[key] = self._compute(n_tokens, device)
         return self._cache[key]
 
     def forward(self, n_tokens):
@@ -60,15 +70,15 @@ class RelPos2D(nn.Module):
 
 
 class Attention(nn.Module):
-    def __init__(self, dim, num_heads, max_rel=14):
+    def __init__(self, dim, num_heads, max_rel=14, n_tokens=65):
         super().__init__()
         self.h = num_heads
         qk = num_heads * HEAD_DIM
         self.scale = HEAD_DIM ** -0.5
         self.qkv = nn.Linear(dim, 3 * qk)
         self.proj = nn.Linear(qk, dim)
-        self.rel_k = RelPos2D(HEAD_DIM, max_rel)
-        self.rel_v = RelPos2D(HEAD_DIM, max_rel)
+        self.rel_k = RelPos2D(HEAD_DIM, max_rel, n_tokens)
+        self.rel_v = RelPos2D(HEAD_DIM, max_rel, n_tokens)
 
     def forward(self, x):
         B, N, _ = x.shape
@@ -85,11 +95,11 @@ class Attention(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, dim, num_heads, mlp_ratio, max_rel=14):
+    def __init__(self, dim, num_heads, mlp_ratio, max_rel=14, n_tokens=65):
         super().__init__()
         hidden = int(dim * mlp_ratio)
         self.norm1 = nn.LayerNorm(dim)
-        self.attn = Attention(dim, num_heads, max_rel)
+        self.attn = Attention(dim, num_heads, max_rel, n_tokens)
         self.norm2 = nn.LayerNorm(dim)
         self.fc1 = nn.Linear(dim, hidden)
         self.fc2 = nn.Linear(hidden, dim)
@@ -111,7 +121,8 @@ class SubnetViT(nn.Module):
         self.patch_embed = nn.Conv2d(3, embed_dim, patch_size, patch_size)
         self.cls_token = nn.Parameter(torch.zeros(1, 1, embed_dim))
         self.pos_embed = nn.Parameter(torch.zeros(1, n_patches + 1, embed_dim))
-        self.blocks = nn.ModuleList(Block(embed_dim, h, m, max_rel) for h, m in zip(num_heads, mlp_ratio))
+        self.blocks = nn.ModuleList(Block(embed_dim, h, m, max_rel, n_patches + 1)
+                                    for h, m in zip(num_heads, mlp_ratio))
         self.norm = nn.LayerNorm(embed_dim)
         self.head = nn.Linear(embed_dim, num_classes)
         self.ckpt_blocks = 0  # 可訓練段前幾個 block 做 checkpoint（不存進權重檔）
@@ -219,7 +230,7 @@ class FrozenNet(nn.Module):
         self.patch_embed = nn.Conv2d(3, D, c["patch_size"], c["patch_size"])
         self.cls_token = nn.Parameter(torch.zeros(1, 1, D))
         self.pos_embed = nn.Parameter(torch.zeros(1, n_patches + 1, D))
-        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"])
+        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"], n_patches + 1)
                                     for h, m in zip(c["num_heads"][:cut], c["mlp_ratio"][:cut]))
 
     def forward(self, x):
@@ -240,7 +251,8 @@ class PlasticNet(nn.Module):
         c = config
         self.config, self.cut = dict(c), cut
         D = c["embed_dim"]
-        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"])
+        n_tokens = (c["img_size"] // c["patch_size"]) ** 2 + 1
+        self.blocks = nn.ModuleList(Block(D, h, m, c["max_rel"], n_tokens)
                                     for h, m in zip(c["num_heads"][cut:], c["mlp_ratio"][cut:]))
         self.norm = nn.LayerNorm(D)
         self.head = nn.Linear(D, c["num_classes"])
