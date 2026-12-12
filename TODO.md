@@ -19,8 +19,8 @@
 - [x] 修正 `del_base`，linear 輸出的 base 沒被釋放（峰值 208.5 → 114.0 MiB，和模擬差 2.5%）
 - [x] `test_cpu.py` 5 項全過
 - [ ] `test_cpu.py` 的峰值測試改用 mallinfo2
-- [x] 量時間倍率和求解時間：PureRotor 1.18 倍，PureRockmate 1.16 倍，求解約 5–8 分鐘（`REPORT.md` §9）
-- [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §9）
+- [x] 量時間倍率和求解時間：PureRotor 1.18 倍，PureRockmate 1.16 倍，求解約 5–8 分鐘（`REPORT.md` §7）
+- [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §7）
 - [ ] Learn mode（AutoFormer-S，ℓ = 9、6）用 Rockmate 壓進 1 GB 每步預算
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
@@ -33,8 +33,8 @@
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
 - [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
 - [ ] 校正有效 GFLOPS；CIFAR-100 per-step 時間比例重現 [2]
-- [ ] 驗收：成本模型在沒用來校正的子網路（約 20 個）上，記憶體和時間誤差 ≤ 15%，並報告預測和實測的 Kendall τ（`REPORT.md` §10）
-- [ ] 查證 §10 引用的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）的做法和數字
+- [ ] 驗收：成本模型在沒用來校正的子網路（約 20 個）上，記憶體和時間誤差 ≤ 15%，並報告預測和實測的 Kendall τ（`REPORT.md` §8）
+- [ ] 查證 `REPORT.md` §8 引用的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）的做法和數字
 
 ## NAS 和持續學習
 

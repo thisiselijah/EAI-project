@@ -115,21 +115,7 @@
 - `perf.py` 改用 mallinfo2 取樣，`measure_step()` 也加上 `held_bytes`，記錄步與步之間的常駐記憶體（`05fb5c5`）。只支援 Linux。
 - TODO 裡 Mac 上「Rockmate 實測 104 MiB」那個結果是用舊方法量的，應該重新檢驗。
 
-## 6. 測試模型：checkpoint 和 Rockmate 比較
-
-block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），batch 64，單步峰值以這一步開始前的記憶體為基準：
-
-| 做法 | 單步峰值 | 步與步之間常駐 | 每步時間 |
-|---|---|---|---|
-| 不做 remat | 222.6 MiB | 7.3 MiB | 2690 ms |
-| checkpoint 1/4 | 173.7 MiB | — | — |
-| checkpoint 2/4 | 124.8 MiB | — | — |
-| checkpoint 3/4、4/4 | 76.0 MiB | 20.3 MiB | 3105 ms（1.15 倍） |
-| Rotor（`del_base` 修正前） | 200.9 MiB | 7.6 MiB | 3312 ms（1.23 倍） |
-
-這張表是在 `del_base` 修正（§4.2）之前量的。修正後，Rotor 的峰值以常駐記憶體為基準約 106.4 MiB，也能壓在 110.2 MiB 的預算內；時間倍率還沒重新量。
-
-## 7. Learn mode 的記憶體（不做 remat）
+## 6. Learn mode 的記憶體（不做 remat）
 
 **設定**
 - 模型：AutoFormer-S 子網路照 Learn mode 切開，以獨立的 ViT 組成，用 `utils.perf.Block`，已驗證和 AutoFormer 逐值一致。
@@ -146,27 +132,14 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 | 9 | 7.30M | 964.8 MiB | 528.6 MiB | 超過 436 MiB | 1731.7 MiB | 18.9 s |
 | 6 | 12.54M | 1618.1 MiB | 488.6 MiB | 超過 1130 MiB | 2483.3 MiB | 34.4 s |
 
-- **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–213 MiB**，對應 TODO 的樹莓派測試第 4 項。
+- **runtime**（Python + torch，還沒建模型時的 RSS）約 **211–245 MiB**，每次執行會浮動，記憶體公式要留餘裕。
 - 凍結段前向（batch 128）的峰值約 139 MiB，三種 ℓ 都差不多。
 - **公式會低估實際用量。** ℓ = 11 照公式總共約 990 MiB，但實際最高 RSS 是 1164 MiB，多出約 170 MiB。這是 glibc malloc 釋放後沒還給系統的部分、各執行緒的 arena 等。在 1 GB 的 cgroup 下，ℓ = 11 很可能被 OOM，記憶體公式要校正這個常數項。
-- **時間只能當上限看。** 這輪量測時還沒有風扇，溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。裝了風扇之後要重量（§9）。
+- **時間只能當上限看。** 這輪量測時還沒有風扇，溫度從 46.7°C 升到 80.8°C，`throttled=0xe0000` 表示發生過降頻和軟性溫度限制。裝了風扇之後要重量（§7）。
 
-## 8. Learn mode 加上 checkpoint（量測中斷，只完成部分）
+## 7. 裝上風扇後的 remat 時間
 
-設定同 §7，把可訓練段的前 k 個 block 用 `torch.utils.checkpoint` 包起來。每組開跑前等溫度降到 55°C 以下，但量完時仍到 79–81°C。
-
-| ℓ | checkpoint | 訓練步峰值 | 每步預算 | 結果 | 整個 process 最高 RSS | 每步時間 |
-|---|---|---|---|---|---|---|
-| 9 | 0 / 4 | 964.8 MiB | 494.3 MiB | 超過 | 1754.3 MiB | 18.0 s |
-| 9 | 1 / 4 | 743.0 MiB | 494.3 MiB | 超過 | 1502.5 MiB | 19.7 s（1.09 倍） |
-
-- checkpoint 一個 block 省約 222 MiB，時間多約 9%。
-- 這次 runtime 量到 245.5 MiB（§7 是 211–213 MiB），每步預算因此從 528.6 降到 494.3 MiB。runtime 會浮動，公式要留餘裕。
-- 還沒量：ℓ = 9 的 k = 2–4，ℓ = 6 的 k = 0–7。
-
-## 9. 裝上風扇後的 remat 時間
-
-日期：2026-12-12。§7、§8 的時間是沒有風扇時量的，只能當上限看；從這一節開始的時間是正式數據。
+日期：2026-12-12。§6 的時間是沒有風扇時量的，只能當上限看；從這一節開始的時間是正式數據。
 
 **風扇效果**
 - 四核滿載跑 5 分鐘（1024×1024 矩陣乘法）：溫度穩定在 56–58°C，時脈一直是 1800 MHz，`throttled=0x0`，沒有降頻。沒風扇時是 79–81°C，而且有降頻。
@@ -199,7 +172,7 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 - **多出的 18% 就是重算。** 預算 50% 時重算了 59 個前向 op 中的 36 個，花 3.02 s。Rockmate 在 CPU 上的行為符合它的模型。
 - **page fault：** glibc 預設會把大張量用 mmap 配置、用完歸還，每一步都要重新清零分頁，約佔每步 3–6%，峰值越大越多。rkgb 的時間模型和 block 查找表都沒有算這一項，驗收成本模型的時間誤差時要留意。
 
-## 10. 成本模型：為什麼用查表、怎麼確保嚴謹
+## 8. 成本模型：為什麼用查表、怎麼確保嚴謹
 
 **和 base paper 的差異**
 - 論文沒有查表。Algorithm 1 對每個候選都直接量：先用任意資料訓練（Train the subnet with arbitrary data），再記錄記憶體和訓練時間（Record memory usage / training time）。
@@ -215,7 +188,7 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 |---|---|---|
 | 記憶體 M | 主機（解析式），或 Colab CPU 實測 | 用約 10 個子網路在樹莓派上驗證，校正常數項 |
 | 時間 T_train | 樹莓派 | block 時間查找表（或預測模型），數據都來自樹莓派實測 |
-| remat 時間 | 樹莓派 | Rockmate 在樹莓派上量 op 時間並排程（op 時間預估誤差 2–5%，§9） |
+| remat 時間 | 樹莓派 | Rockmate 在樹莓派上量 op 時間並排程（op 時間預估誤差 2–5%，§7） |
 | 準確率 Acc | Colab GPU | 代理準確率 |
 
 **其他論文的做法**
@@ -233,21 +206,21 @@ block 層級的 `torch.utils.checkpoint`（`utils.remat.set_checkpoint`），bat
 
 **我們的查表和這些論文的差別**
 - 我們估的是**訓練時間**（前向加反向），不是推論延遲。用查表估訓練時間的例子少很多，要另外驗證。
-- 我們以 **block 為單位**查表，不是以 op 為單位。block 內部的交互作用已經包含在量到的時間裡，比逐 op 查表準；但 block 之間的效應（例如配置記憶體造成的 page fault，§9）還是看不到。
+- 我們以 **block 為單位**查表，不是以 op 為單位。block 內部的交互作用已經包含在量到的時間裡，比逐 op 查表準；但 block 之間的效應（例如配置記憶體造成的 page fault，§7）還是看不到。
 
 **怎麼做才算嚴謹**
 1. **報告預測誤差：** 用沒拿來建表的子網路（例如 20 個）在樹莓派上實測，報告平均和最大誤差，目標 ≤ 15%。
 2. **報告排名相關性：** NAS 需要的是排序正確，所以也要報告預測和實測的 Kendall τ。
 3. **最終候選一定實測：** Pareto 前緣上的候選都在樹莓派上直接量，報告用實測值。
 4. **說明跟論文的差異：** 論文每個候選都直接量，我們因為樹莓派太慢改用查表，並附上第 1、2 點的驗證結果。
-5. **block 之間的效應：** 如果驗收時誤差主要來自 page fault（§9），查表要加上峰值記憶體的修正項，或改用預測模型（像 HAT）。
+5. **block 之間的效應：** 如果驗收時誤差主要來自 page fault（§7），查表要加上峰值記憶體的修正項，或改用預測模型（像 HAT）。
 
-## 11. 結論與後續
+## 9. 結論與後續
 
-- **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。checkpoint 只當比較基準（§8），Rockmate 修不好才當備案。
-- **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§9）。
-- **Rockmate 在 CPU 上的時間（§9）：** 預算 50% 時時間倍率 1.16–1.18。Rockmate 本身的開銷只有約 2%，op 時間預估誤差 2–5%，多出的時間就是重算。
+- **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。`torch.utils.checkpoint` 只在 Rockmate 修不好時當備案。
+- **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§7）。
+- **Rockmate 在 CPU 上的時間（§7）：** 預算 50% 時時間倍率 1.16–1.18。Rockmate 本身的開銷只有約 2%，op 時間預估誤差 2–5%，多出的時間就是重算。
 - **Rockmate 接下來要做的：**
   - 套到 Learn mode（AutoFormer-S，ℓ = 9、6），看能不能壓進 1 GB 的每步預算。
-- 樹莓派已經裝上風扇，從 §9 開始的時間是正式數據；§7、§8 的時間要重量。
+- 樹莓派已經裝上風扇，從 §7 開始的時間是正式數據；§6 的時間要重量。
 - 待辦清單見 `TODO.md`。
