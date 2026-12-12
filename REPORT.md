@@ -198,8 +198,24 @@
 | 排程檢查、梯度、逐 op 比對 | 全過（逐 op 最多差 7.5 MiB） | 全過 |
 
 - **AutoFormer-S 的 ℓ = 9、6 用 Rockmate 都壓進了 1 GiB**，餘裕 45 / 36 MiB。
-- 還要在 cgroup `MemoryMax=1G` 下實測：cgroup 也算 page cache 和 kernel 記憶體，VmHWM 不完全等於它看的量。
-- **時間不可信。** 量測期間樹莓派一直報電壓不足（`Undervoltage detected!`，官方電源），`throttled` 從開機起就是 `0x50000`，看不出每一輪有沒有降頻。目前的倍率：ℓ = 9 ×1.19–1.22，ℓ = 6 ×1.31–1.46（另一次 ×2.26 和電壓不足重疊）。照 Learn mode 的 12 步，ℓ = 9 學一個新物件約 12 × 10.8 + 60 × 0.097 ≈ 135 s，超過 NAS 目前的 60 s 上限，要等電源排除後重量。
+
+**cgroup 1 GiB 實測**（換好電源、重開機後；5 分鐘四核滿載沒有電壓不足，`throttled=0x0`，31.5 GFLOP/s）
+
+`systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 .venv/bin/python -m utils.learn_rockmate --phase run ...`：使用者層級的 systemd 已經可以管 memory controller，不用 sudo。直接用 `.venv/bin/python`，uv 本身不算進 cgroup。
+
+| | ℓ = 9（reserve 62 MiB） | ℓ = 6（reserve 90 MiB） |
+|---|---|---|
+| 結果 | 跑完，`memory.events` 的 max / oom / oom_kill 都是 0 | 同左 |
+| **cgroup 的峰值（`memory.peak`）** | **962 MiB** | **896 MiB** |
+| VmHWM | 993 MiB | 992 MiB |
+| 每步時間 | 10.9 s | 20.6 s |
+| 凍結段 | 101 ms／張 | 64 ms／張 |
+
+- **在 cgroup 1 GiB、不准用 swap 的限制下跑得動**，從來沒碰到上限。
+- cgroup 的峰值比 VmHWM 低：VmHWM 也算 torch 等共用函式庫的頁面，但它們先被別的 process 載入過，不算在這個 cgroup。剛開機第一次執行時會算進來，不過這些頁面可以回收，不會造成 OOM。
+- VmHWM 比前一輪多約 14 MiB（979 → 993），是訓練步之間的浮動；以 VmHWM 算餘裕約 31 MiB。
+- **時間（這次沒有降頻）：** 照 Learn mode 的 12 步加凍結段 60 張，學一個新物件 ℓ = 9 約 12 × 10.9 + 60 × 0.10 ≈ 137 s，ℓ = 6 約 12 × 20.6 + 60 × 0.064 ≈ 251 s，都超過 NAS 目前的 60 s 上限。PyTorch 原生的每步時間還要在沒有降頻的情況下重量，時間倍率才準。
+- **（迭代那幾輪的）時間不可信。** 量測期間樹莓派一直報電壓不足（`Undervoltage detected!`，官方電源），`throttled` 從開機起就是 `0x50000`，看不出每一輪有沒有降頻。目前的倍率：ℓ = 9 ×1.19–1.22，ℓ = 6 ×1.31–1.46（另一次 ×2.26 和電壓不足重疊）。後來換好電源，在 cgroup 實測時重量了 Learn mode 的時間（見下方）。
 - 成本模型要加上這一項：Rockmate 的常駐記憶體（約 60–90 MiB，大致隨排程的 op 數增加）。
 
 ## 9. 成本模型：為什麼用查表、怎麼確保嚴謹
@@ -250,9 +266,10 @@
 - **策略改成移植 Rockmate，對齊 base paper。** 作者在樹莓派上用的是自己改寫的 CPU 版 Rockmate，程式已遺失。`torch.utils.checkpoint` 只在 Rockmate 修不好時當備案。
 - **Rockmate 在 CPU 上的記憶體問題已修正（§4.2）。** 主因是 `del_base` 刪錯對象，linear 輸出的 base 一直沒被釋放。修正後測試模型的峰值從 208.5 降到 114.0 MiB，跟模擬值差 2.5%，`test_cpu.py` 5 項全過；在 DeiT-S 大小的模型上也跟模擬值一致（§7）。
 - **Rockmate 在 CPU 上的時間（§7）：** 預算 50% 時時間倍率 1.16–1.18。Rockmate 本身的開銷只有約 2%，op 時間預估誤差 2–5%，多出的時間就是重算。
-- **Learn mode 加 Rockmate 壓進了 1 GiB（§8）：** AutoFormer-S ℓ = 9、6 的整個 process VmHWM 是 979 / 988 MiB。每步預算要扣掉 Rockmate 自己的常駐記憶體（約 60–90 MiB）。
+- **Learn mode 加 Rockmate 壓進了 1 GiB（§8）：** AutoFormer-S ℓ = 9、6 在 cgroup `MemoryMax=1G`、不准用 swap 下跑得動，cgroup 峰值 962 / 896 MiB。每步預算要扣掉 Rockmate 自己的常駐記憶體（約 60–90 MiB）。
+- **時間：** 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過 NAS 目前的 60 s 上限，要和組員討論上限或 Learn mode 的設定。
 - **Rockmate 接下來要做的：**
-  - 在 cgroup 1 GB 下實測；排除電壓不足後重量時間。
+  - 沒有降頻的情況下重量 PyTorch 原生的每步時間，算出準確的時間倍率。
   - 把 Rockmate 的常駐記憶體和時間倍率接進成本模型（和 brain 對 `AnalyticCost.remat()` 的介面）。
 - 樹莓派已經裝上風扇，從 §7 開始的時間是正式數據；§6 的時間要重量。
 - 待辦清單見 `TODO.md`。

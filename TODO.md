@@ -25,8 +25,10 @@
 - [x] 排程快取：計算圖、op 實測結果和排程存到 `outputs/remat_cache`，同樣的結構不用重新建構和求解
 - [x] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進每步預算：峰值 344 / 304 MiB ≤ 預算 345 / 309 MiB，檢查和梯度全過（`utils/learn_rockmate.py`）
 - [x] 整個 process 壓進 1 GB：VmHWM 979 / 988 MiB（快取不存權重；每步預算扣掉 Rockmate 常駐 62 / 77–90 MiB，`REPORT.md` §8）
-- [ ] 排除樹莓派電壓不足（官方電源，滿載時 `Undervoltage detected!`），再重量 ℓ = 6 的時間
-- [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
+- [x] 排除樹莓派電壓不足（換電源後 5 分鐘滿載 `throttled=0x0`）
+- [ ] 沒有降頻的情況下重量 PyTorch 原生的每步時間，算出 Learn mode 的時間倍率
+- [ ] 和組員討論時間上限：AutoFormer-S 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過 60 s
+- [x] 在 cgroup 1 GB 下實測：`systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 ...`，ℓ = 9 / 6 的 cgroup 峰值 962 / 896 MiB，沒有 OOM（`REPORT.md` §8）
 
 **子網路與成本模型**
 - [x] 通用子網路建構和匯出：任意 genome（三個 supernet）→ 獨立 ViT（`utils/subnet_split.py`、`autoformer_cl/export_subnet.py`）

@@ -48,6 +48,24 @@ def _vm_bytes(field):
     return 0
 
 
+def _cgroup():
+    """這個 process 所在 cgroup 的上限、峰值和 OOM 次數（cgroup v2）；不在受限的 cgroup 裡就回傳空 dict"""
+    try:
+        with open("/proc/self/cgroup") as f:
+            path = f.read().strip().split("::", 1)[1]
+        base = "/sys/fs/cgroup" + path
+        out = {"path": path}
+        for name in ("memory.max", "memory.peak", "memory.swap.max"):
+            with open(f"{base}/{name}") as f:
+                v = f.read().strip()
+                out[name] = int(v) if v.isdigit() else v
+        with open(f"{base}/memory.events") as f:
+            out["events"] = dict(line.split() for line in f)
+        return out
+    except (OSError, IndexError, ValueError):
+        return {}
+
+
 def _setup(args):
     import torch
 
@@ -182,7 +200,7 @@ def run(args):
     print(json.dumps({
         "runtime_rss": runtime, "vmhwm_setup": hwm_setup, "vmhwm": _vm_bytes("VmHWM:"),
         "step_s": sum(times) / len(times), "frozen_s_per_image": frozen_s / learn.new_images,
-        "load_s": load_s, "rockmate_rss": rockmate_rss, "loss": float(loss),
+        "load_s": load_s, "rockmate_rss": rockmate_rss, "loss": float(loss), "cgroup": _cgroup(),
     }))
 
 
