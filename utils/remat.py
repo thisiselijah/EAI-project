@@ -40,6 +40,7 @@ remat.py：在 CPU（Mac / Raspberry Pi）上依記憶體預算對訓練中的�
 
 import argparse
 import contextlib
+import copy
 import hashlib
 import inspect
 import io
@@ -218,6 +219,18 @@ def _load(path):
         return _deep(pickle.load, f)
 
 
+def _strip(rkgb_res):
+    """
+    要存進快取的計算圖：拿掉 original_mod（整個模型和權重）和 example_inputs（建圖用的輸入）。
+    它們只有 rkgb 建圖時用到；存進去的話，載入時會多出一份權重（AutoFormer-S ℓ=9 約 28 MiB、
+    ℓ=6 約 49 MiB）和一份輸入（約 6 MiB），一直佔著記憶體。
+    """
+    res = copy.copy(rkgb_res)
+    res.original_mod = None
+    res.example_inputs = None
+    return res
+
+
 def _load_or_drop(path):
     """讀快取；檔案壞掉（例如寫到一半）就警告、刪掉，回傳 None 讓呼叫端重新建構"""
     try:
@@ -269,10 +282,15 @@ def _rockmate(model, inputs, budget, quiet, solver, cache_dir=None, check=True):
         rkgb_res = None
         if graph_path is not None and graph_path.exists():
             rkgb_res = _load_or_drop(graph_path)
+            if rkgb_res is not None:
+                if rkgb_res.original_mod is not None:  # 舊格式帶著整個模型和輸入：轉存成新格式
+                    _save(_strip(rkgb_res), graph_path)
+                rkgb_res.original_mod = model  # 只有 rkgb 建圖時用到；指回現有的模型，不留第二份權重
+                rkgb_res.example_inputs = None
         rk = cls(model, inputs, budget=budget, device="cpu", rkgb_res=rkgb_res,
                  solve_sched=False)
         if graph_path is not None and rkgb_res is None:
-            _save(rk.rkgb_res, graph_path)
+            _save(_strip(rk.rkgb_res), graph_path)
         sched = _load_or_drop(sched_path) if sched_path is not None and sched_path.exists() else None
         if sched is not None:
             rk.op_sched = sched
