@@ -23,7 +23,9 @@
 - [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §7）
 - [x] 排程檢查（`utils/sched_check.py`）：張量依賴、預算、洩漏、反向 op 次數；故意改壞的排程都抓得到；梯度和 PyTorch 一致；逐 op 實測和模擬差 ≤ 1.6 MiB。`apply_remat` 每次建好排程都會自動檢查
 - [x] 排程快取：計算圖、op 實測結果和排程存到 `outputs/remat_cache`，同樣的結構不用重新建構和求解
-- [ ] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進 1 GB 每步預算
+- [x] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進每步預算：峰值 344 / 304 MiB ≤ 預算 345 / 309 MiB，檢查和梯度全過（`utils/learn_rockmate.py`）
+- [ ] 整個 process 壓進 1 GB：VmHWM 1103 / 1252 MiB，超出 79 / 228 MiB；查是不是 Rockmate 載入後的計算圖物件
+- [ ] 排除樹莓派電壓不足（官方電源，滿載時 `Undervoltage detected!`），再重量 ℓ = 6 的時間
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
 **子網路與成本模型**
