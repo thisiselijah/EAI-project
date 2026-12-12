@@ -3,13 +3,13 @@ memory.py：Learn mode 的記憶體公式（TODO 近期工作第 9 項），取�
 
 整個 process 的峰值 RSS（要 ≤ 1 GB 的 cgroup 上限）拆成：
 
-  runtime          Python + torch 本身（Pi 實測 211–245 MiB，會浮動，取高的）
+  runtime          Python + torch 本身（樹莓派實測 211 MiB；更早量過 245 MiB）
   frozen_weights   第 1..ℓ 層 + patch embedding 的權重（FP32）
   plastic_resident 第 ℓ+1..L 層 + norm + head 的參數、梯度、momentum（3 × FP32）
   buffer           replay buffer：buffer_size 筆 (N, D) FP32 latent
   learn_data       一次 Learn mode 的資料：新影格、新 latent、抽出的舊 latent、兩者合併的訓練集
   step_peak        一次訓練步（batch 128）的 activation + backward 暫存峰值（見下）
-  fragmentation    glibc 釋放後沒還給系統的部分 = frag_a + frag_b × step_peak（用 Pi 實測擬合）
+  fragmentation    glibc 釋放後沒還給系統的部分 = frag_a + frag_b × step_peak（用樹莓派 `--calibrate` 的 28 個點擬合）
 
 訓練步峰值（k = 可訓練段前 k 個 block 做 checkpoint）：
   每個 block 存給 backward 的 activation  a(D, mlp, h) = B·N·4 bytes × (c·[D, I, H, h·N])
@@ -113,9 +113,12 @@ class MemoryModel:
     new_images: int = 60  # Learn mode：300 張 × 20%
     replay: int = 300
     img_size: int = 128
-    runtime_bytes: int = 245 * MiB  # Pi 實測 211–245 MiB，取高的
-    frag_a: float = 130.3 * MiB  # `--fit-pi` 用 REPORT.md 的 5 個點擬合
-    frag_b: float = 0.123
+    runtime_bytes: int = 211 * MiB  # 樹莓派 `--calibrate`（2026-12-12）28 個點都是 211 MiB
+    # `--fit-pi` 用樹莓派 `--calibrate` 的 28 個點擬合（2026-12-12，batch 64、FP16 buffer、不合併）：
+    # 整個 process 峰值 RSS 平均誤差 2.9%，最大低估 7.9%（REPORT.md §11）。舊值 130.3 MiB + 0.123 × 峰值
+    # 是 batch 128 時代的 5 個點。
+    frag_a: float = 108.7 * MiB
+    frag_b: float = 0.357
     buffer_fp16: bool = True  # buffer 存 FP16
     concat: bool = False  # False = 新舊 latent 不另外合併成一個大張量
 

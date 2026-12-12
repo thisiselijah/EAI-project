@@ -26,7 +26,7 @@
 - [x] Learn mode（AutoFormer-S，ℓ = 9、6；batch 64、FP16 buffer、不合併）用 Rockmate 壓進每步預算：峰值 344 / 304 MiB ≤ 預算 345 / 309 MiB，檢查和梯度全過（`utils/learn_rockmate.py`）
 - [x] 整個 process 壓進 1 GB：VmHWM 979 / 988 MiB（快取不存權重；每步預算扣掉 Rockmate 常駐 62 / 77–90 MiB，`REPORT.md` §8）
 - [x] 排除樹莓派電壓不足（換電源後 5 分鐘滿載 `throttled=0x0`）
-- [ ] 沒有降頻的情況下重量 PyTorch 原生的每步時間，算出 Learn mode 的時間倍率
+- [x] 沒有降頻的情況下重量 PyTorch 原生的每步時間：Rockmate 倍率 ℓ = 9 ×1.23、ℓ = 6 ×1.31（`REPORT.md` §11.1）
 - [ ] 和組員討論時間上限：AutoFormer-S 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過 60 s
 - [x] 在 cgroup 1 GB 下實測：`systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 ...`，ℓ = 9 / 6 的 cgroup 峰值 962 / 896 MiB，沒有 OOM（`REPORT.md` §8）
 
@@ -36,7 +36,7 @@
 - [ ] 匯出的子網路權重和參考輸出傳到樹莓派
 - [ ] AutoFormer 在 128×128 的準確率（ImageNet val 子集）
 - [x] 記憶體公式（`utils/memory.py`，Mac 部分）
-- [ ] 記憶體公式在樹莓派上校正：`uv run python -m utils.memory --calibrate`，再 `--fit-pi`
+- [x] 記憶體公式在樹莓派上校正：28 個點，平均誤差 2.9%、最大低估 7.9%，`MemoryModel` 預設值已更新（`REPORT.md` §11.2）
 - [x] block 時間查找表（樹莓派，batch 64）：`output/block_lut/caatlab_20261212-172306.csv`，81 列沒有降頻，AutoFormer-S 每步加總只差 +3%（`REPORT.md` §10）
 - [ ] `src/nas.py` 的 `AnalyticCost` 讀查找表
 - [ ] Rockmate 時間倍率接進成本模型：`AnalyticCost.remat()` 改成 Rockmate（給定預算 → 峰值和時間），先和 brain 對介面
