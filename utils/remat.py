@@ -45,8 +45,11 @@ import inspect
 import io
 import pickle
 import platform
+import sys
+import threading
 import time
 import types
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -181,6 +184,62 @@ def _graph_key(model, inputs) -> str:
     return h.hexdigest()[:20]
 
 
+def _deep(fn, *args):
+    """
+    在大 stack 的執行緒裡執行 fn（pickle / unpickle rkgb 的計算圖用）。
+    計算圖的節點互相參照，pickle 會一路遞迴下去；AutoFormer-S 的可訓練段就會超過預設的遞迴上限。
+    只在主執行緒調高上限可能讓 C stack 溢位，所以另開 stack 512 MiB 的執行緒。
+    """
+    out, err = [], []
+
+    def run():
+        sys.setrecursionlimit(1_000_000)
+        try:
+            out.append(fn(*args))
+        except BaseException as e:  # noqa: BLE001  傳回主執行緒再丟出
+            err.append(e)
+
+    old_stack, old_limit = threading.stack_size(), sys.getrecursionlimit()
+    threading.stack_size(512 * MiB)
+    try:
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+    finally:
+        threading.stack_size(old_stack)
+        sys.setrecursionlimit(old_limit)
+    if err:
+        raise err[0]
+    return out[0] if out else None
+
+
+def _load(path):
+    with open(path, "rb") as f:
+        return _deep(pickle.load, f)
+
+
+def _load_or_drop(path):
+    """讀快取；檔案壞掉（例如寫到一半）就警告、刪掉，回傳 None 讓呼叫端重新建構"""
+    try:
+        return _load(path)
+    except Exception as e:  # noqa: BLE001
+        warnings.warn(f"Rockmate 快取 {path.name} 讀不出來（{type(e).__name__}），刪掉重建")
+        path.unlink(missing_ok=True)
+        return None
+
+
+def _save(obj, path):
+    """存快取；失敗只警告（快取是選用的），並刪掉寫到一半的檔案"""
+    tmp = path.with_suffix(".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            _deep(pickle.dump, obj, f)
+        tmp.replace(path)
+    except Exception as e:  # noqa: BLE001
+        tmp.unlink(missing_ok=True)
+        warnings.warn(f"Rockmate 快取沒存成（{type(e).__name__}: {e}），下次會重新建構")
+
+
 def _rockmate(model, inputs, budget, quiet, solver, cache_dir=None, check=True):
     """
     建 Rockmate 模組。cache_dir 不是 None 時：
@@ -209,23 +268,20 @@ def _rockmate(model, inputs, budget, quiet, solver, cache_dir=None, check=True):
     with ctx:
         rkgb_res = None
         if graph_path is not None and graph_path.exists():
-            with open(graph_path, "rb") as f:
-                rkgb_res = pickle.load(f)
+            rkgb_res = _load_or_drop(graph_path)
         rk = cls(model, inputs, budget=budget, device="cpu", rkgb_res=rkgb_res,
                  solve_sched=False)
         if graph_path is not None and rkgb_res is None:
-            with open(graph_path, "wb") as f:
-                pickle.dump(rk.rkgb_res, f)
-        if sched_path is not None and sched_path.exists():
-            with open(sched_path, "rb") as f:
-                rk.op_sched = pickle.load(f)
+            _save(rk.rkgb_res, graph_path)
+        sched = _load_or_drop(sched_path) if sched_path is not None and sched_path.exists() else None
+        if sched is not None:
+            rk.op_sched = sched
         else:
             rk.solve_sched(recursive=True)
             if rk.op_sched is None:
                 raise RuntimeError("Rockmate 找不到符合預算的排程")
             if sched_path is not None:
-                with open(sched_path, "wb") as f:
-                    pickle.dump(rk.op_sched, f)
+                _save(rk.op_sched, sched_path)
         rk.get_compiled_fct()
     if check:
         from utils.sched_check import check_schedule
