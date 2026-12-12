@@ -15,7 +15,7 @@ cd EAI-project
 
 ```bash
 uv sync                  # Create .venv and install dependencies
-uv sync --extra remat    # 選用：Rockmate（暫緩；remat 主線用 torch.utils.checkpoint，不需要），要 C 編譯器
+uv sync --extra remat    # Rockmate CPU 版（remat 主線，對齊 base paper），要 C 編譯器
 uv run python -m utils.subnet_split -l 9
 ```
 
@@ -98,7 +98,7 @@ uv run python autoformer_cl/export_subnet.py --official AutoFormer-T --cut 9
 uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --rank 0   # NAS 的 top-1
 ```
 
-匯出檔在 `output/subnets/`，只依賴 torch 和 `autoformer_cl/vit_subnet.py`。remat 用 `net.set_checkpoint(k)`（可訓練段前 k 個 block 做 checkpoint）；會檢查和 supernet 的輸出一致、在 ℓ 切開結果不變、參數量和 `src.nas` 的公式一致。
+匯出檔在 `output/subnets/`，只依賴 torch 和 `autoformer_cl/vit_subnet.py`。remat 主線用 Rockmate（`utils/remat.py`）；`net.set_checkpoint(k)`（可訓練段前 k 個 block 做 checkpoint）是 Rockmate 失敗時的備案；會檢查和 supernet 的輸出一致、在 ℓ 切開結果不變、參數量和 `src.nas` 的公式一致。
 
 ## 專案結構
 
@@ -107,7 +107,7 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 | `src/` | 在 Pi 上執行的主程式：CORe50 / NICv2 資料讀取（`core50`）、持續學習核心（`cl`）、訓練（Learn mode）、辨識（Recognize mode）。用 `python -m src.<模組>` 執行 |
 | `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、記憶體公式（`memory`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
-| `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（暫緩，remat 主線改用 checkpoint） |
+| `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（CPU 版，remat 主線，對齊 base paper；patch 在 `patches/rockmate-cpu.patch`） |
 
 ## 簡介
 ### Rockmate 是在做什麼
