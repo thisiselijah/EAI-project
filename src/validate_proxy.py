@@ -62,6 +62,19 @@ def candidates(n_random: int = 2, seed: int = 0) -> List[Tuple[str, Genome]]:
     return out
 
 
+def genome_from_dict(d: dict) -> Genome:
+    c = d["config"]
+    return Genome(supernet=d["supernet"], embed=c["embed_dim"][0], mlp=tuple(c["mlp_ratio"]),
+                  heads=tuple(c["num_heads"]), cut=d["cut"])
+
+
+def nas_candidates(path: str) -> List[Tuple[str, Genome]]:
+    """NAS 結果的 Pareto 前緣（已依 T_train 排序）→ (nas-p0, genome), (nas-p1, genome), …"""
+    with open(path) as f:
+        front = json.load(f)["pareto"]
+    return [(f"nas-p{i}", genome_from_dict(e["genome"])) for i, e in enumerate(front)]
+
+
 def gkey(g: Genome) -> str:
     return hashlib.sha256(g.key().encode()).hexdigest()[:16]
 
@@ -223,6 +236,7 @@ def main():
     ap.add_argument("--list", action="store_true", help="列出候選和目前有哪些結果")
     ap.add_argument("--random", type=int, default=2, help="除了官方 9 個以外再加幾個隨機 genome")
     ap.add_argument("--only", nargs="+", help="只處理這些候選名稱（例如 T-l9 rand0-T-l11）")
+    ap.add_argument("--from-nas", help="utils.nas 的結果 JSON：把它的 Pareto 前緣加進候選（名稱 nas-p0、nas-p1…，依 T_train 由小到大）")
     ap.add_argument("--proxy-batches", type=int, default=20)
     ap.add_argument("--proxy-init-keep", type=float, default=0.25, help="代理第 0 批留多少影格（完整實驗是 1.0）")
     ap.add_argument("--proxy-seeds", type=int, nargs="+",
@@ -234,6 +248,8 @@ def main():
     a = ap.parse_args()
 
     cands = candidates(a.random, a.seed)
+    if a.from_nas:
+        cands += nas_candidates(a.from_nas)
     if a.only:
         cands = [c for c in cands if c[0] in a.only]
     learn = LearnConfig()

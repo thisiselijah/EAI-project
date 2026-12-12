@@ -4,6 +4,7 @@
 # 送出（在專案根目錄）：
 #   sbatch scripts/nano5/validate_proxy.sbatch                       # 11 個候選全部
 #   sbatch scripts/nano5/validate_proxy.sbatch --only B-l6 B-l9      # 額外參數直接傳給 src.validate_proxy
+#   sbatch scripts/nano5/validate_proxy.sbatch --from-nas output/nas/<時間>.json   # 加上 NAS 的 Pareto 前緣（nas-p0、nas-p1…）
 #   DATA_DIR=/path/to/core50 sbatch scripts/nano5/validate_proxy.sbatch
 # 看狀態：squeue -u $USER      看輸出：tail -f logs/validate_proxy-<jobid>.out
 #
