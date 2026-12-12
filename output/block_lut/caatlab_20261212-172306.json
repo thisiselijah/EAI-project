@@ -1,0 +1,43 @@
+{
+  "host": "caatlab",
+  "started": "20261212-172306",
+  "machine": "aarch64",
+  "python": "3.11.18",
+  "torch": "2.7.1+cpu",
+  "threads": 4,
+  "cpu_count": 4,
+  "tokens": 65,
+  "batch": 64,
+  "fwd_batch": 60,
+  "warmup": 3,
+  "iters": 10,
+  "num_classes": 50,
+  "args": {
+    "supernets": "tiny,small,base",
+    "batch": 64,
+    "fwd_batch": 60,
+    "img_size": 128,
+    "num_classes": 50,
+    "warmup": 3,
+    "iters": 10,
+    "threads": 4,
+    "quick": false,
+    "no_fixed": false,
+    "verify": false,
+    "resume": null,
+    "out_dir": "output/block_lut"
+  },
+  "start_status": {
+    "temp_c": 44.3,
+    "arm_mhz": 1800,
+    "throttled": "0x0"
+  },
+  "rss_after_import_raw": 215804,
+  "end_status": {
+    "temp_c": 57.9,
+    "arm_mhz": 1800,
+    "throttled": "0x0"
+  },
+  "elapsed_s": 3305.9,
+  "peak_rss_raw": 725976
+}

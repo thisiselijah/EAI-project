@@ -12,9 +12,11 @@ venv/
 *.pt
 *.ckpt
 *.npz
-weights/
 data/
 output/
 outputs/
 logs/
 *.log
+
+# Compiled binary files
+build/
