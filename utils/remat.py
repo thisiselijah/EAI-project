@@ -9,6 +9,8 @@ remat.py：在 CPU（Mac / Raspberry Pi）上依記憶體預算對訓練中的�
   2. 超過就用 Rockmate（CPU 版，見 patches/rockmate-cpu.patch）求出 remat 排程。
      solver="rotor"（預設）用 PureRotor 的動態規劃，求解快；
      solver="rockmate" 用 PureRockmate（ILP），慢很多（Mac 上 2 個 block 就要約 4 分鐘）。
+     建好的排程會先用 sched_check.check_schedule 靜態檢查（張量依賴、預算、洩漏、反向 op 次數）。
+     給 cache_dir 的話，計算圖、op 實測結果和排程會存起來，同樣的結構不用再花幾分鐘建構和求解。
   3. Rockmate 失敗或找不到可行排程時，退回 torch.utils.checkpoint：
      由前往後逐個 block 開 checkpoint，直到峰值記憶體進入預算。
 
@@ -36,10 +38,15 @@ remat.py：在 CPU（Mac / Raspberry Pi）上依記憶體預算對訓練中的�
 
 import argparse
 import contextlib
+import hashlib
+import inspect
 import io
+import pickle
+import platform
 import time
 import types
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 import torch
@@ -139,16 +146,91 @@ class RematResult:
 SOLVERS = ("rotor", "rockmate")
 
 
-def _rockmate(model, inputs, budget, quiet, solver):
+# 快取格式或 Rockmate 行為改變時加一，讓舊的快取失效
+CACHE_VERSION = 1
+_PATCH = Path(__file__).resolve().parents[1] / "patches" / "rockmate-cpu.patch"
+
+
+def _graph_key(model, inputs) -> str:
+    """
+    rkgb 的計算圖和 op 實測時間只取決於模型結構、輸入形狀和這台機器，跟預算、求解器無關。
+    key 包含：模型的 repr、參數和 buffer 的名稱與形狀、各模組類別的原始碼、輸入形狀、
+    torch 版本、CPU 架構、Rockmate CPU patch 的內容。
+    """
+    h = hashlib.sha256()
+
+    def add(*xs):
+        for x in xs:
+            h.update(str(x).encode())
+            h.update(b"\0")
+
+    add(CACHE_VERSION, torch.__version__, platform.machine(), platform.node(), repr(model))
+    for n, t in list(model.named_parameters()) + list(model.named_buffers()):
+        add(n, tuple(t.shape), t.dtype, t.requires_grad)
+    for cls in sorted({type(m) for m in model.modules()}, key=lambda c: c.__qualname__):
+        try:
+            add(cls.__module__, cls.__qualname__, inspect.getsource(cls))
+        except (OSError, TypeError):
+            add(cls.__module__, cls.__qualname__)
+    for t in inputs:
+        add(tuple(t.shape), t.dtype, t.requires_grad)
+    if _PATCH.exists():
+        add(_PATCH.read_bytes())
+    return h.hexdigest()[:20]
+
+
+def _rockmate(model, inputs, budget, quiet, solver, cache_dir=None, check=True):
+    """
+    建 Rockmate 模組。cache_dir 不是 None 時：
+      - rkgb 的計算圖和 op 實測結果存成 <key>_rkgb_res.pkl（求解前存，跟預算無關）；
+      - 求出的排程存成 <key>_<solver>_<budget>_sched.pkl。
+    同樣的模型和輸入形狀再來一次就不用重新實測；預算也一樣的話，連求解都省了。
+    check=True 時，用 sched_check.check_schedule 靜態檢查排程，沒通過就丟出例外。
+    預算先無條件捨去到整數 MiB 再求解：排程仍在原預算內，而量出來的預算每次會差幾 KB，
+    捨去後快取的 key 才會一致。
+    """
     from rockmate import PureRockmate, PureRotor
 
     cls = {"rotor": PureRotor, "rockmate": PureRockmate}[solver]
+    inputs = list(inputs)
+    budget = int(budget) // MiB * MiB
+    graph_path = sched_path = None
+    if cache_dir is not None:
+        cache = Path(cache_dir)
+        cache.mkdir(parents=True, exist_ok=True)
+        key = _graph_key(model, inputs)
+        graph_path = cache / f"{key}_rkgb_res.pkl"
+        sched_path = cache / f"{key}_{solver}_{budget}_sched.pkl"
+
     out = io.StringIO()
     ctx = contextlib.redirect_stdout(out) if quiet else contextlib.nullcontext()
     with ctx:
-        rk = cls(model, list(inputs), budget=budget, device="cpu")
-    if rk.op_sched is None:
-        raise RuntimeError("Rockmate 找不到符合預算的排程")
+        rkgb_res = None
+        if graph_path is not None and graph_path.exists():
+            with open(graph_path, "rb") as f:
+                rkgb_res = pickle.load(f)
+        rk = cls(model, inputs, budget=budget, device="cpu", rkgb_res=rkgb_res,
+                 solve_sched=False)
+        if graph_path is not None and rkgb_res is None:
+            with open(graph_path, "wb") as f:
+                pickle.dump(rk.rkgb_res, f)
+        if sched_path is not None and sched_path.exists():
+            with open(sched_path, "rb") as f:
+                rk.op_sched = pickle.load(f)
+        else:
+            rk.solve_sched(recursive=True)
+            if rk.op_sched is None:
+                raise RuntimeError("Rockmate 找不到符合預算的排程")
+            if sched_path is not None:
+                with open(sched_path, "wb") as f:
+                    pickle.dump(rk.op_sched, f)
+        rk.get_compiled_fct()
+    if check:
+        from utils.sched_check import check_schedule
+
+        rep = check_schedule(rk.op_sched, budget)
+        if not rep.ok:
+            raise RuntimeError(str(rep))
     return rk
 
 
@@ -162,6 +244,7 @@ def apply_remat(
     blocks_attr: Optional[str] = None,
     quiet: bool = True,
     iters: int = 5,
+    cache_dir: Optional[str] = None,
 ) -> RematResult:
     """
     讓 model 的一次訓練步（在 inputs 上）壓進 budget bytes。
@@ -173,6 +256,8 @@ def apply_remat(
       "none"       不做 remat，只量測
     solver："rotor"（PureRotor，預設，快）或 "rockmate"（PureRockmate，ILP，慢）。
     inputs 要和實際訓練時的形狀（尤其 batch size）相同，Rockmate 的排程是依這個形狀求的。
+    cache_dir：Rockmate 的計算圖、op 實測結果和排程存在這裡，下次同樣的模型和輸入形狀直接載入
+    （見 _rockmate）。快取綁定這台機器，換機器會重新實測。
     """
     if solver not in SOLVERS:
         raise ValueError(f"solver 要是 {SOLVERS} 之一")
@@ -193,7 +278,7 @@ def apply_remat(
     notes = []
     if method in ("auto", "rockmate"):
         try:
-            rk = _rockmate(model, inputs, budget, quiet, solver)
+            rk = _rockmate(model, inputs, budget, quiet, solver, cache_dir=cache_dir)
             wrapped = _Untuple(rk)
             stats = measure_step(wrapped, inputs, loss_fn, iters=iters)
             res = result(
@@ -277,6 +362,8 @@ def main():
     )
     ap.add_argument("--solver", default="rotor", choices=list(SOLVERS))
     ap.add_argument("--verbose", action="store_true", help="顯示 Rockmate 求解過程")
+    ap.add_argument("--cache-dir", default="outputs/remat_cache",
+                    help="Rockmate 排程快取的目錄；給空字串就不快取")
     args = ap.parse_args()
 
     torch.manual_seed(0)
@@ -293,6 +380,7 @@ def main():
         method=args.method,
         solver=args.solver,
         quiet=not args.verbose,
+        cache_dir=args.cache_dir or None,
     )
     print(f"套用 remat 耗時 {time.time() - t0:.0f} s")
     print(res)

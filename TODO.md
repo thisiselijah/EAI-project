@@ -21,6 +21,8 @@
 - [ ] `test_cpu.py` 的峰值測試改用 mallinfo2
 - [x] 量時間倍率和求解時間：PureRotor 1.18 倍，PureRockmate 1.16 倍，求解約 5–8 分鐘（`REPORT.md` §7）
 - [x] 量 Rockmate 本身的執行開銷：只有約 2%，op 時間預估也準，多出的時間就是重算（`REPORT.md` §7）
+- [x] 排程檢查（`utils/sched_check.py`）：張量依賴、預算、洩漏、反向 op 次數；故意改壞的排程都抓得到；梯度和 PyTorch 一致；逐 op 實測和模擬差 ≤ 1.6 MiB。`apply_remat` 每次建好排程都會自動檢查
+- [x] 排程快取：計算圖、op 實測結果和排程存到 `outputs/remat_cache`，同樣的結構不用重新建構和求解
 - [ ] Learn mode（AutoFormer-S，ℓ = 9、6）用 Rockmate 壓進 1 GB 每步預算
 - [ ] 在 cgroup 1 GB 下實測：`sudo systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 --uid=$USER ...`
 
