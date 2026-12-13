@@ -51,12 +51,31 @@
 - [x] NAS 骨架（`src/nas.py`）：genome、交配和突變、Algorithm 1、fitness = Acc / T
 - [x] 持續學習核心：CORe50（128×128）、NICv2-391 串流、reservoir buffer（1500 筆）、SLDA、評估指標（`src/cl.py`）
 - [ ] baselines：FSA + SLDA（naive fine-tune、latent replay、SLDA 已完成）
-- [x] 代理準確率（`src/proxy.py`），11 個候選驗證排名相關性：Kendall τ = 0.75（`REPORT-nas.md`）
-- [ ] 跑演化 NAS，產出 Pareto 前緣
-- [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Colab 跑 NICv2-391 的 3 個 seed
+- [x] 代理準確率（`src/proxy.py`），11 個候選驗證排名相關性：Kendall τ = 0.75（`REPORT-nas.md` §5）
+- [x] Learn mode 改成 batch 64 + FP16 buffer + 不合併，S 的三個切點放得進 1 GB、準確率不變（`REPORT-nas.md` §7）
+- [x] lr 在新 Learn mode 下重選：維持 0.01（Nano5，S × ℓ × 3 個 lr，`REPORT-nas.md` §3）
+- [x] 代理設定比較 7 種：維持 20 批、第 0 批 25%、1 個 seed；代理的雜訊主要來自抽到哪幾批（`REPORT-nas.md` §5）
+- [x] NAS 試跑（Nano5，佔位時間模型，1045 個代理、約 40 分）：只剩 tiny 和少數 S-l11 可行；Pareto 前緣 nas-p0（tiny ℓ=11）、nas-p1（tiny ℓ=9）完整 final 78.1 / 78.4%，比官方 T-l11 / T-l9 高 1.0 / 1.7（1 個 seed）。代理高估 NAS 選出的候選（從上千個挑最高分的選擇偏差）
+- [ ] `src/nas.py` 的 `AnalyticCost` 讀 block 查找表（`output/block_lut/caatlab_20261212-172306.csv`）；佔位模型對 S 準、對 tiny 低估約 2 倍（T-l11 實測 20 s、模型 9 s）
+- [ ] remat 接進成本模型：搜尋時用記憶體公式 + Rockmate 實測倍率（ℓ 9 ×1.23、ℓ 6 ×1.31）估算，不對每個候選解 ILP；和 teenSpirit 對介面
+- [ ] 和組員決定：時間上限（60 s 下只有 T-l11 / T-l9 / S-l11）、fitness 用 Acc/T 還是「限制內準確率最高」
+- [ ] 正式 NAS，產出 Pareto 前緣；代理前 10–20 名再用完整實驗重排（修正選擇偏差）
+- [ ] nas-p0、nas-p1、T-l9、T-l11 × 3 seed，確認 NAS 比官方 T 好多少
+- [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Nano5 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉
 - [ ] 樹莓派端訓練迴圈：端到端跑通 latent replay + remat
 - [ ] 驗收：cgroup 1 GB 下跑得動、Learn mode 一次 ≤ 1 分鐘、Acc/T 優於固定 backbone 最佳者、比 SLDA 的差距 > 2σ
+
+**國網 Nano5（晶創25，H100）**：完整實驗和代理都在這裡跑（S 的完整實驗 2–6 分、代理 2–5 s／個）。腳本在 `scripts/nano5/`，細節和踩過的坑見 `REPORT-nas.md` §8。
+
+| 步驟 | 在哪裡 | 指令 |
+|---|---|---|
+| 登入 | Mac | `ssh -o ServerAliveInterval=60 <主機帳號>@nano5.nchc.org.tw`（密碼 + OTP） |
+| 更新 | Nano5 | `cd ~/EAI-project && git pull`（第一次先 `bash scripts/nano5/setup.sh`；CORe50 從 Mac 用 `sftp -P 2222` 的 `reput` 上傳） |
+| 送出 | Nano5 | `mkdir -p logs && DATA_DIR=data/core50 sbatch scripts/nano5/<validate_proxy / lr_sweep / proxy_sweep / nas>.sbatch [參數]` |
+| 狀態 | Nano5 | `squeue -u $USER`（看一次就好；空了就是跑完、停止計費）；`sacct -j <jobid>` 看 `COMPLETED` / `FAILED` |
+| 輸出 | Nano5 | `tail -n 30 logs/<job 名稱>-<jobid>.out` |
+| 傳回 | Mac | `scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/<資料夾> output/<資料夾>_nano5` |
 
 ## Demo 和結果
 
