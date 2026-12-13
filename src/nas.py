@@ -8,7 +8,8 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
   1. 估 M（Learn mode：第 1..ℓ 層凍結，第 ℓ+1..L 層 + 分類頭可訓練，batch 64、buffer FP16、不合併；第 12 項）
   2. M > 預算就套用 remat，重新估 M 和 T_train；remat 也壓不進去就淘汰
   3. Learn mode 學一個新物件的時間 T_learn > 上限（預設 60 s）就淘汰
-  4. 剩下的才算代理準確率（最貴的一步），fitness = Acc / T_train
+  4. 剩下的才算代理準確率（最貴的一步），fitness = Acc / T_train（--fitness acc_per_time，預設，同 base paper）
+     或 Acc（--fitness acc：在記憶體和時間限制內準確率最高，不再偏好快的）
 
 時間限制：不用 base paper 的 T_limit（同一個 ℓ 下 DeiT-S 加 remat 的每批時間）。
 候選有 12–16 層，同一個 ℓ 的可訓練層數不同，用 12 層的 DeiT-S 當上限對較深的候選不公平；
@@ -445,12 +446,18 @@ class Evaluation:
         return d
 
 
+FITNESS = {"acc_per_time": "Acc/T", "acc": "Acc"}  # --fitness 的選項 → 顯示名稱
+
+
 class Evaluator:
     """Algorithm 1；結果依 genome 快取，代理準確率只對通過限制的候選算"""
 
     def __init__(self, cost: CostModel, accuracy: AccuracyProxy, budget_bytes: int,
-                 learn: LearnMode = LearnMode()):
+                 learn: LearnMode = LearnMode(), fitness: str = "acc_per_time"):
+        if fitness not in FITNESS:
+            raise ValueError(f"fitness 要是 {list(FITNESS)} 之一")
         self.cost_model, self.accuracy, self.budget, self.learn = cost, accuracy, budget_bytes, learn
+        self.fitness = fitness
         self.cache: Dict[Genome, Evaluation] = {}
 
     def __call__(self, g: Genome) -> Evaluation:
@@ -470,7 +477,8 @@ class Evaluator:
             return Evaluation(g, False, "time", c.memory_bytes, c.train_s, learn_s(c), c.remat, breakdown=c.breakdown)
         acc = self.accuracy(g)  # 4. 代理準確率
         return Evaluation(g, True, "ok", c.memory_bytes, c.train_s, learn_s(c), c.remat,
-                          acc=acc, fitness=acc / c.train_s, breakdown=c.breakdown)
+                          acc=acc, fitness=acc / c.train_s if self.fitness == "acc_per_time" else acc,
+                          breakdown=c.breakdown)
 
 
 # =====================================================================
@@ -600,7 +608,7 @@ class Search:
         self.history.append(stats)
         msg = f"[gen {gen:>2}] 評估 {len(evals):>4}（可行 {reasons['ok']}，記憶體淘汰 {reasons['memory']}，時間淘汰 {reasons['time']}）"
         if best:
-            msg += f"  最佳 Acc/T = {best.fitness:.4f}（acc {best.acc:.3f}，T {best.train_s:.2f} s，{best.genome.supernet} ℓ={best.genome.cut}）"
+            msg += f"  最佳 {FITNESS[self.ev.fitness]} = {best.fitness:.4f}（acc {best.acc:.3f}，T {best.train_s:.2f} s，{best.genome.supernet} ℓ={best.genome.cut}）"
         self.log(msg)
 
 
@@ -699,6 +707,8 @@ def main():
     p.add_argument("--concat", action=argparse.BooleanOptionalAction, default=AnalyticCost.concat,
                    help="新舊 latent 合併成一個大張量（舊做法；預設 --no-concat）")
     p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
+    p.add_argument("--fitness", choices=list(FITNESS), default="acc_per_time",
+                   help="acc_per_time = Acc / T_train（base paper）；acc = 限制內準確率最高")
     p.add_argument("--lut", default=DEFAULT_LUT, help="樹莓派 block 時間查找表（CSV）；空字串 = 用 FLOPs 估計")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
@@ -729,7 +739,8 @@ def main():
         print("⚠ 準確率是假的：結果只用來檢查流程，不能當實驗結果")
     cost = AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat, lut=a.lut or None)
     print(f"成本模型：記憶體 utils.memory（樹莓派校正）；時間 {cost.time_source}")
-    ev = Evaluator(cost, accuracy, budget, learn)
+    ev = Evaluator(cost, accuracy, budget, learn, fitness=a.fitness)
+    print(f"fitness：{FITNESS[a.fitness]}；記憶體預算 {a.budget_mib:g} MiB")
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
     print(f"時間限制：學一個新物件 ≤ {learn.limit_s:.0f} s（{learn.new_images} 張新影格、每次 {learn.steps} 個訓練步）")
@@ -742,7 +753,7 @@ def main():
     print("\nTop-k：")
     for i, e in enumerate(top, 1):
         rm = f"，remat {e.remat['blocks']} 個 block" if e.remat else ""
-        print(f"  {i:>2}. Acc/T {e.fitness:.4f}  acc {e.acc:.3f}  T {e.train_s:.2f} s  T_learn {e.learn_s:.1f} s  "
+        print(f"  {i:>2}. {FITNESS[a.fitness]} {e.fitness:.4f}  acc {e.acc:.3f}  T {e.train_s:.2f} s  T_learn {e.learn_s:.1f} s  "
               f"M {e.memory_bytes / MiB:.0f} MiB{rm}  {e.genome.key()}")
     print(f"Pareto 前緣：{len(front)} 個")
     if hasattr(accuracy, "summary"):
