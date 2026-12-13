@@ -24,13 +24,13 @@ nas.py：整合 remat 的演化搜尋（base paper 式 3 + Algorithm 1）。
 ---------------------------------------------------------------------
 目前是骨架：成本模型和代理準確率都可以替換，暫時用佔位版本。
   AnalyticCost   記憶體用 utils.memory.MemoryModel（第 9 項：activation 係數在 Mac 上擬合、
-                 fragmentation 用 Pi 實測擬合，RSS 誤差約 +1–3%）；時間仍是 FLOPs 估計，還沒校正。remat 用 block 層級的 checkpoint（2026-12-08 決定，
+                 fragmentation 用 Pi 實測擬合，RSS 誤差約 +1–3%）；時間讀樹莓派的 block 查找表（第 10 項，batch 64，teenSpirit 2026-12-12 量；
+                 查不到的 block 或 batch 不是 64 才退回 FLOPs 估計）。remat 用 block 層級的 checkpoint（2026-12-08 決定，
                  Rockmate 暫緩），可訓練段前 k 個 block，和 SubnetViT.set_checkpoint(k) 同一個定義。
   準確率         預設用 src/proxy.py 的 CORe50Proxy（縮小版 NICv2：第 0 批 + 平均分布的 20 批、
                  精簡測試集、1 個 seed，latent 依前綴快取）；--accuracy fake 改用 FakeAccuracy
                  （**假的**，只測流程，--selftest 也用它）。
-之後要換成：block 時間查找表（perf.py 在 Pi 上量）、
-Pi 上實測的 checkpoint 倍率（每個 k）；記憶體公式要用 `utils.memory --calibrate` 在 Pi 上多量幾個子網路；代理準確率的排名要用第 8 項（Kendall τ）驗證。
+之後要換成：Pi 上實測的 remat 倍率（Rockmate：S ℓ 9 ×1.23、ℓ 6 ×1.31；checkpoint 每個 k）；記憶體公式要用 `utils.memory --calibrate` 在 Pi 上多量幾個子網路；代理準確率的排名要用第 8 項（Kendall τ）驗證。
 
 用法（在 EAI-project 根目錄）：
   uv run python -m src.nas --selftest            # 檢查參數量公式、官方設定、搜尋流程
@@ -239,7 +239,7 @@ class Cost:
     """一個候選在 Learn mode 下的成本"""
 
     memory_bytes: int  # 整個 process 的峰值（要 ≤ 預算）
-    train_s: float  # 每批（batch 128）訓練時間 T_train
+    train_s: float  # 訓練一步（一個 mini-batch，預設 64）的時間 T_train
     frozen_s_per_image: float = 0.0  # 凍結段（patch embedding + 第 1..ℓ 層）每張影像的前向時間
     remat: Optional[dict] = None  # 有套用 remat 時的排程摘要
     breakdown: Dict[str, int] = field(default_factory=dict)
@@ -261,20 +261,64 @@ AccuracyProxy = Callable[[Genome], float]
 # =====================================================================
 
 
+DEFAULT_LUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "output", "block_lut", "caatlab_20261212-172306.csv")
+
+
+class BlockLUT:
+    """
+    樹莓派 4 上量的 block 時間查找表（`utils/perf.py`，REPORT.md §10）。
+      block       (embed, mlp, heads) → 訓練一步（前向 + 反向）、SGD、凍結段前向（batch fwd_batch）
+      patch_embed embed → 前向（batch fwd_batch）
+      head        embed → 訓練一步、SGD
+    時間是中位數，單位秒；表裡的 batch（64）和 fwd_batch（60）記在 batch / fwd_batch。
+    """
+
+    def __init__(self, path: str = DEFAULT_LUT):
+        import csv
+
+        self.path = path
+        self.block: Dict[Tuple[int, float, int], dict] = {}
+        self.patch: Dict[int, float] = {}
+        self.head: Dict[int, dict] = {}
+        self.batch = self.fwd_batch = None
+        with open(path) as f:
+            for r in csv.DictReader(f):
+                e = int(r["embed"])
+                ms = lambda k: float(r[k]) / 1000 if r[k] else None  # noqa: E731
+                if r["kind"] == "block":
+                    self.block[(e, float(r["mlp_ratio"]), int(r["heads"]))] = {
+                        "train": ms("train_ms"), "sgd": ms("sgd_ms"), "fwd": ms("fwd_nograd_ms")}
+                    self.batch = int(r["batch"])
+                elif r["kind"] == "patch_embed":
+                    self.patch[e] = ms("fwd_nograd_ms")
+                    self.fwd_batch = int(r["batch"])
+                elif r["kind"] == "head":
+                    self.head[e] = {"train": ms("train_ms"), "sgd": ms("sgd_ms")}
+
+    def covers(self, g: "Genome") -> bool:
+        return (g.embed in self.patch and g.embed in self.head
+                and all((g.embed, float(r), h) in self.block for r, h in zip(g.mlp, g.heads)))
+
+
 @dataclass
 class AnalyticCost:
     """
-    成本模型：記憶體用 utils.memory.MemoryModel（第 9 項），時間仍是解析式估計（**未校正**，等第 10–11 項）。
+    成本模型：記憶體用 utils.memory.MemoryModel（第 9 項），時間讀樹莓派的 block 查找表（第 10 項）。
 
     記憶體 = runtime + 凍結段權重 + 可訓練段（參數、梯度、momentum）+ replay buffer + Learn mode 資料
              + 訓練步峰值（activation + backward 暫存）+ glibc fragmentation（a + b × 訓練步峰值）
       activation 係數在 Mac 上量 63 種 block 擬合；fragmentation 用 REPORT.md §7–8 的 Pi 實測擬合。
       和 Pi 實測比：整個 process 的 RSS 誤差 +1.3–3.1%（AutoFormer-S，ℓ = 11 / 9 / 6，k = 0 / 1）。
-    時間   = 可訓練段 FLOPs（前向 ×3 ≈ 前向 + 反向）÷ 有效 GFLOPS；凍結段只算前向
-    remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算
-
-    時間常數來自 REPORT.md（Pi 4、torch 2.7.1、沒風扇）：
-      AutoFormer-S ℓ=11 每步 8.7 s（約 20 GFLOPS，§7）、checkpoint 全部 block 約 1.15 倍（§6）。
+    時間   = 查找表（lut，預設 DEFAULT_LUT）：
+               T_train = Σ 可訓練 block（訓練一步 + SGD）+ 分類頭（訓練一步 + SGD）
+               凍結段每張 = （patch embedding + Σ 第 1..ℓ 個 block 的前向）÷ 表裡的前向 batch（60）
+             和樹莓派直接量的比（AutoFormer-S，REPORT.md §10）：每步 +2–3%、凍結段 −5–7%。
+             查不到（block 不在表裡、batch 和表不同、lut=None）就退回 FLOPs ÷ 有效 GFLOPS（約 20，
+             用 S ℓ=11 一個點推的；對 S 準，對 tiny 低估約 2 倍）。
+    remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算；
+             時間 × (1 + recompute_overhead × 這 k 個 block 占可訓練段時間的比例)
+             （checkpoint 全部 block 約 1.15 倍，REPORT.md §6；Rockmate 倍率還沒接）。
     """
 
     batch: int = 64  # 第 12 項（2026-12-10）：128 → 64
@@ -284,8 +328,15 @@ class AnalyticCost:
     memory: "object" = None  # utils.memory.MemoryModel；None = 用 batch / buffer_size 建預設的
     buffer_fp16: bool = True  # 第 12 項的省記憶體選項，和 src.cl.LearnConfig 同名
     concat: bool = False
+    lut: Optional[str] = DEFAULT_LUT  # block 時間查找表；None = 用 FLOPs 估計
 
     def __post_init__(self):
+        self._lut = None
+        if self.lut and os.path.exists(self.lut):
+            t = BlockLUT(self.lut)
+            if t.batch == self.batch:
+                self._lut = t
+        self.fallback = 0  # 查不到、退回 FLOPs 估計的候選數
         if self.memory is None:
             from utils.memory import MemoryModel
 
@@ -298,7 +349,31 @@ class AnalyticCost:
         attn = 2 * n * n * inner * 2 * 2  # qk、av，加上 K / V 的相對位置項
         return (self.batch if batch is None else batch) * (linear + attn)
 
+    @property
+    def time_source(self) -> str:
+        return f"樹莓派 block 查找表（{os.path.basename(self._lut.path)}，batch {self._lut.batch}）" if self._lut \
+            else f"FLOPs ÷ {self.gflops:g} GFLOPS（未校正）"
+
+    def _use_lut(self, g: Genome) -> bool:
+        if self._lut is not None and self._lut.covers(g):
+            return True
+        self.fallback += 1
+        return False
+
+    def _block_times(self, g: Genome) -> List[float]:
+        """可訓練段每個 block 訓練一步的時間（秒），最後一個是分類頭"""
+        if self._use_lut(g):
+            t = self._lut
+            rows = [t.block[(g.embed, float(r), h)] for r, h in self._blocks(g)]
+            head = t.head[g.embed]
+            return [b["train"] + b["sgd"] for b in rows] + [head["train"] + head["sgd"]]
+        return [3 * self.block_fwd_flops(g.embed, r, h) / (self.gflops * 1e9) for r, h in self._blocks(g)] + [0.0]
+
     def frozen_s_per_image(self, g: Genome) -> float:
+        if self._lut is not None and self._lut.covers(g):
+            t = self._lut
+            fwd = t.patch[g.embed] + sum(t.block[(g.embed, float(r), h)]["fwd"] for r, h in zip(g.mlp[: g.cut], g.heads[: g.cut]))
+            return fwd / t.fwd_batch
         patch = 2 * (N_TOKENS - 1) * 3 * PATCH * PATCH * g.embed
         blocks = sum(self.block_fwd_flops(g.embed, r, h, batch=1) for r, h in zip(g.mlp[: g.cut], g.heads[: g.cut]))
         return (patch + blocks) / (self.gflops * 1e9)
@@ -309,11 +384,10 @@ class AnalyticCost:
     # ---- CostModel ----
     def _cost(self, g: Genome, n_ckpt: int) -> Cost:
         breakdown = {k: int(v) for k, v in self.memory.breakdown(g, n_ckpt).items()}
-        blocks = self._blocks(g)
-        flops = [self.block_fwd_flops(g.embed, r, h) for r, h in blocks]
-        train = 3 * sum(flops) / (self.gflops * 1e9)
+        times = self._block_times(g)
+        train = sum(times)
         if n_ckpt:
-            share = sum(flops[:n_ckpt]) / sum(flops)
+            share = sum(times[:n_ckpt]) / train
             train *= 1 + self.recompute_overhead * share
         return Cost(sum(breakdown.values()), train, self.frozen_s_per_image(g), breakdown=breakdown)
 
@@ -625,6 +699,7 @@ def main():
     p.add_argument("--concat", action=argparse.BooleanOptionalAction, default=AnalyticCost.concat,
                    help="新舊 latent 合併成一個大張量（舊做法；預設 --no-concat）")
     p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
+    p.add_argument("--lut", default=DEFAULT_LUT, help="樹莓派 block 時間查找表（CSV）；空字串 = 用 FLOPs 估計")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
     p.add_argument("--accuracy", choices=["core50", "fake"], default="core50",
@@ -648,11 +723,13 @@ def main():
         lc = LearnConfig(batch=a.batch, init_epochs=pc.init_epochs, init_keep=pc.init_keep,
                          buffer_fp16=a.buffer_fp16, concat=a.concat)
         accuracy = CORe50Proxy(pc, lc, a.device, results_file=a.proxy_results or None)
-        print("⚠ 時間估計未校正（記憶體已用 Pi 實測校正）；準確率是 CORe50 縮小版代理（第 8 項驗證：Nano5 上 11 個候選 τ = 0.75、ρ = 0.90）")
+        print("準確率是 CORe50 縮小版代理（第 8 項驗證：Nano5 上 11 個候選 τ = 0.75、ρ = 0.90）")
     else:
         accuracy = FakeAccuracy()
-        print("⚠ 時間估計未校正、準確率是假的：結果只用來檢查流程，不能當實驗結果")
-    ev = Evaluator(AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat), accuracy, budget, learn)
+        print("⚠ 準確率是假的：結果只用來檢查流程，不能當實驗結果")
+    cost = AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat, lut=a.lut or None)
+    print(f"成本模型：記憶體 utils.memory（樹莓派校正）；時間 {cost.time_source}")
+    ev = Evaluator(cost, accuracy, budget, learn)
     cfg = SearchConfig(a.generations, a.population, a.select, a.mutation, a.crossover,
                        a.m_prob, a.s_prob, cuts=tuple(a.cuts), seed=a.seed)
     print(f"時間限制：學一個新物件 ≤ {learn.limit_s:.0f} s（{learn.new_images} 張新影格、每次 {learn.steps} 個訓練步）")
@@ -676,7 +753,8 @@ def main():
     path = os.path.join(a.out_dir, f"{stamp}.json")
     with open(path, "w") as f:
         json.dump({
-            "placeholder": {"cost": "AnalyticCost（記憶體：utils.memory；時間未校正）",
+            "placeholder": {"cost": f"AnalyticCost（記憶體：utils.memory；時間：{cost.time_source}；"
+                                    f"{cost.fallback} 個候選退回 FLOPs 估計）",
                             "accuracy": "FakeAccuracy（假的）" if a.accuracy == "fake" else None},
             "accuracy": a.accuracy,
             "proxy": asdict(accuracy.cfg) if a.accuracy == "core50" else None,

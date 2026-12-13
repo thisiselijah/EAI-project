@@ -56,7 +56,7 @@
 - [x] lr 在新 Learn mode 下重選：維持 0.01（Nano5，S × ℓ × 3 個 lr，`REPORT-nas.md` §3）
 - [x] 代理設定比較 7 種：維持 20 批、第 0 批 25%、1 個 seed；代理的雜訊主要來自抽到哪幾批（`REPORT-nas.md` §5）
 - [x] NAS 試跑（Nano5，佔位時間模型，1045 個代理、約 40 分）：只剩 tiny 和少數 S-l11 可行；Pareto 前緣 nas-p0（tiny ℓ=11）、nas-p1（tiny ℓ=9）完整 final 78.1 / 78.4%，比官方 T-l11 / T-l9 高 1.0 / 1.7（1 個 seed）。代理高估 NAS 選出的候選（從上千個挑最高分的選擇偏差）
-- [ ] `src/nas.py` 的 `AnalyticCost` 讀 block 查找表（`output/block_lut/caatlab_20261212-172306.csv`）；佔位模型對 S 準、對 tiny 低估約 2 倍（T-l11 實測 20 s、模型 9 s）
+- [x] `src/nas.py` 的 `AnalyticCost` 讀 block 查找表（`output/block_lut/caatlab_20261212-172306.csv`，`--lut`）：官方 9 個子網路的 T_learn 和 `REPORT.md` §10 一致；舊的 FLOPs 估計對 S 準、對 tiny 低估約 2 倍。用新時間重算 NAS 試跑的 1050 個可行候選：49 個變成超時（多是 tiny ℓ=6、S ℓ=11），Pareto 前緣不變（nas-p0 T_learn 11 s、nas-p1 28 s）
 - [ ] remat 接進成本模型：搜尋時用記憶體公式 + Rockmate 實測倍率（ℓ 9 ×1.23、ℓ 6 ×1.31）估算，不對每個候選解 ILP；和 teenSpirit 對介面
 - [ ] 和組員決定：時間上限（60 s 下只有 T-l11 / T-l9 / S-l11）、fitness 用 Acc/T 還是「限制內準確率最高」
 - [ ] 正式 NAS，產出 Pareto 前緣；代理前 10–20 名再用完整實驗重排（修正選擇偏差）
