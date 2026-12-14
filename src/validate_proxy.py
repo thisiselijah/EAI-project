@@ -146,8 +146,12 @@ def save_full(g: Genome, cfg: LearnConfig, summary: dict, total_s: float, source
                    "total_s": total_s, "source": source, "train_fix": TRAIN_FIX}, f, ensure_ascii=False, indent=1)
 
 
-def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print) -> dict:
-    """和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集"""
+def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print,
+             save: bool = True) -> dict:
+    """
+    和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集。
+    注意：full/ 的快取檔名不含 seed，只放 seed 0；其他 seed 用 save=False，由呼叫的人自己存（src.seeds）。
+    """
     from export_subnet import export_genome
     from src.core50 import NICv2
 
@@ -158,7 +162,8 @@ def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int
     learner = LatentReplay(net, g.cut, cfg, device, seed)
     sc = NICv2()
     res = run_stream(learner, sc, sc.test(reduced=True), cfg, None, eval_every, log=lambda _: None)
-    save_full(g, cfg, res.summary, res.total_s)
+    if save:
+        save_full(g, cfg, res.summary, res.total_s)
     return {"summary": res.summary, "total_s": res.total_s}
 
 
@@ -315,6 +320,8 @@ def main():
         r["proxy_seeds"] = [p["proxy"] for p in ps] if ok else None
         r["proxy_s"] = sum(p.get("total_s", 0) for p in ps) if ok else None
 
+    if a.seed != 0 and a.stage in ("all", "full", "report"):
+        sys.exit("完整實驗的快取（output/proxy/full/）只放 seed 0，--seed 不是 0 會讀錯或蓋掉；多個 seed 請用 src.seeds")
     device = pick_device(a.device)
     for r in rows:
         g = r["genome"]
