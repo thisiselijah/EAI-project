@@ -38,7 +38,7 @@
 - [x] 記憶體公式（`utils/memory.py`，Mac 部分）
 - [x] 記憶體公式在樹莓派上校正：28 個點，平均誤差 2.9%、最大低估 7.9%，`MemoryModel` 預設值已更新（`REPORT.md` §11.2）
 - [x] block 時間查找表（樹莓派，batch 64）：`output/block_lut/caatlab_20261212-172306.csv`，81 列沒有降頻，AutoFormer-S 每步加總只差 +3%（`REPORT.md` §10）
-- [ ] `src/nas.py` 的 `AnalyticCost` 讀查找表
+- [x] `src/nas.py` 的 `AnalyticCost` 讀查找表（brain，`--lut`；見下方 NAS 段）
 - [ ] Rockmate 時間倍率接進成本模型：`AnalyticCost.remat()` 改成 Rockmate（給定預算 → 峰值和時間），先和 brain 對介面
 - [ ] T_limit：DeiT-S 只靠 Rockmate 壓進 1 GB 時的每批時間（ℓ = 6、9、11）
 - [ ] 樹莓派端量測腳本：cgroup、peak RSS、每批時間、溫度和時脈
@@ -58,9 +58,12 @@
 - [x] NAS 試跑（Nano5，佔位時間模型，1045 個代理、約 40 分）：只剩 tiny 和少數 S-l11 可行；Pareto 前緣 nas-p0（tiny ℓ=11）、nas-p1（tiny ℓ=9）完整 final 78.1 / 78.4%，比官方 T-l11 / T-l9 高 1.0 / 1.7（1 個 seed）。代理高估 NAS 選出的候選（從上千個挑最高分的選擇偏差）
 - [x] `src/nas.py` 的 `AnalyticCost` 讀 block 查找表（`output/block_lut/caatlab_20261212-172306.csv`，`--lut`）：官方 9 個子網路的 T_learn 和 `REPORT.md` §10 一致；舊的 FLOPs 估計對 S 準、對 tiny 低估約 2 倍。用新時間重算 NAS 試跑的 1050 個可行候選：49 個變成超時（多是 tiny ℓ=6、S ℓ=11），Pareto 前緣不變（nas-p0 T_learn 11 s、nas-p1 28 s）
 - [ ] remat 接進成本模型：搜尋時用記憶體公式 + Rockmate 實測倍率（ℓ 9 ×1.23、ℓ 6 ×1.31）估算，不對每個候選解 ILP；和 teenSpirit 對介面
-- [ ] 和組員決定：時間上限（60 s 下只有 T-l11 / T-l9 / S-l11）、fitness 用 Acc/T 還是「限制內準確率最高」
-- [ ] 正式 NAS，產出 Pareto 前緣；代理前 10–20 名再用完整實驗重排（修正選擇偏差）
-- [ ] nas-p0、nas-p1、T-l9、T-l11 × 3 seed，確認 NAS 比官方 T 好多少
+- [x] 正式 NAS（Nano5，`--fitness acc`，切點 6–12，30 代，樹莓派時間）：評估 2507 個、可行 1550、時間淘汰 874（記憶體只 83），代理 1542 個約 67 分。最佳 small e320 ℓ=10：代理 75.1%、T_learn 44 s、785 MiB，比所有官方子網路的代理分數高；前 10 名幾乎相同。結果 `output/nas_acc/20261214-013959.json`（`REPORT-nas.md` §11）
+- [x] 論文用圖：代理驗證、選擇偏差（`figures/`，`scripts/plot_proxy_vs_full.py`）
+- [ ] 第二階段：Pareto 前緣 14 個 + 前 3 名用完整實驗重排（`validate_proxy.sbatch --from-nas output/nas_acc/20261214-013959.json --nas-top 3`）；結果加進選擇偏差的圖
+- [ ] 和組員決定：時間上限（60 s 是目前最主要的限制，放寬會改變結果）、fitness 用 Acc/T 還是「限制內準確率最高」（目前跑的是後者）
+- [ ] （可選）fitness = Acc/T 再跑一次（`--out-dir output/nas_acct`），等前一個跑完再送，不要同時跑
+- [ ] 第二階段的前幾名（含 small e320 ℓ=10）、nas-p0、nas-p1 和對照的官方子網路 × 3 seed，確認 NAS 比官方好多少
 - [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Nano5 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉
 - [ ] 樹莓派端訓練迴圈：端到端跑通 latent replay + remat
@@ -75,7 +78,7 @@
 | 送出 | Nano5 | `mkdir -p logs && DATA_DIR=data/core50 sbatch scripts/nano5/<validate_proxy / lr_sweep / proxy_sweep / nas>.sbatch [參數]` |
 | 狀態 | Nano5 | `squeue -u $USER`（看一次就好；空了就是跑完、停止計費）；`sacct -j <jobid>` 看 `COMPLETED` / `FAILED` |
 | 輸出 | Nano5 | `tail -n 30 logs/<job 名稱>-<jobid>.out` |
-| 傳回 | Mac | `scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/<資料夾> output/<資料夾>_nano5` |
+| 傳回 | Mac | `scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/<資料夾> output/`（`nas.sbatch` 跑完會印出這行；預設的 `output/nas` 傳到 `output/nas_nano5`） |
 
 ## Demo 和結果
 
