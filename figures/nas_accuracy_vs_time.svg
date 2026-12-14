@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="560" viewBox="0 0 560 560" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif">
+<rect width="560" height="560" fill="#ffffff"/>
+<rect x="297.93596306642667" y="18" width="244.06403693357333" height="484" fill="#f3f3f3"/>
+<line x1="91.68610694831118" y1="18" x2="91.68610694831118" y2="502" stroke="#e6e6e6"/>
+<text x="91.7" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">10</text>
+<line x1="171.47444277932448" y1="18" x2="171.47444277932448" y2="502" stroke="#e6e6e6"/>
+<text x="171.5" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">20</text>
+<line x1="276.94888555864895" y1="18" x2="276.94888555864895" y2="502" stroke="#e6e6e6"/>
+<text x="276.9" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">50</text>
+<line x1="356.7372213896622" y1="18" x2="356.7372213896622" y2="502" stroke="#e6e6e6"/>
+<text x="356.7" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">100</text>
+<line x1="436.52555722067547" y1="18" x2="436.52555722067547" y2="502" stroke="#e6e6e6"/>
+<text x="436.5" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">200</text>
+<line x1="542.0" y1="18" x2="542.0" y2="502" stroke="#e6e6e6"/>
+<text x="542.0" y="520.0" font-size="12" fill="#5c5c5c" text-anchor="middle">500</text>
+<line x1="66" y1="502.0" x2="542" y2="502.0" stroke="#e6e6e6"/>
+<text x="58.0" y="506.0" font-size="12" fill="#5c5c5c" text-anchor="end">74</text>
+<line x1="66" y1="432.8571428571429" x2="542" y2="432.8571428571429" stroke="#e6e6e6"/>
+<text x="58.0" y="436.9" font-size="12" fill="#5c5c5c" text-anchor="end">76</text>
+<line x1="66" y1="363.7142857142857" x2="542" y2="363.7142857142857" stroke="#e6e6e6"/>
+<text x="58.0" y="367.7" font-size="12" fill="#5c5c5c" text-anchor="end">78</text>
+<line x1="66" y1="294.57142857142856" x2="542" y2="294.57142857142856" stroke="#e6e6e6"/>
+<text x="58.0" y="298.6" font-size="12" fill="#5c5c5c" text-anchor="end">80</text>
+<line x1="66" y1="225.42857142857144" x2="542" y2="225.42857142857144" stroke="#e6e6e6"/>
+<text x="58.0" y="229.4" font-size="12" fill="#5c5c5c" text-anchor="end">82</text>
+<line x1="66" y1="156.28571428571428" x2="542" y2="156.28571428571428" stroke="#e6e6e6"/>
+<text x="58.0" y="160.3" font-size="12" fill="#5c5c5c" text-anchor="end">84</text>
+<line x1="66" y1="87.14285714285717" x2="542" y2="87.14285714285717" stroke="#e6e6e6"/>
+<text x="58.0" y="91.1" font-size="12" fill="#5c5c5c" text-anchor="end">86</text>
+<line x1="66" y1="18.0" x2="542" y2="18.0" stroke="#e6e6e6"/>
+<text x="58.0" y="22.0" font-size="12" fill="#5c5c5c" text-anchor="end">88</text>
+<rect x="66" y="18" width="476" height="484" fill="none" stroke="#5c5c5c"/>
+<text x="304.0" y="544.0" font-size="14" fill="#191919" text-anchor="middle">Learn time per new object on Raspberry Pi 4, T_learn (s, log)</text>
+<text x="20.0" y="260.0" font-size="14" fill="#191919" text-anchor="middle" transform="rotate(-90 20 260.0)">Full NICv2-391 final accuracy (%)</text>
+<line x1="297.93596306642667" y1="18" x2="297.93596306642667" y2="502" stroke="#191919" stroke-width="1.5"/>
+<text x="303.9" y="36.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">60 s limit</text>
+<text x="303.9" y="52.0" font-size="12" fill="#5c5c5c" text-anchor="start">infeasible</text>
+<path d="M106.8,349.9 L187.1,273.8 L217.4,266.9 L250.4,256.5 L259.6,228.9" fill="none" stroke="#191919" stroke-width="2"/>
+<circle cx="305.00472476879975" cy="463.97142857142876" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="245.96264996354014" cy="408.65714285714273" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="171.47444277932448" cy="394.82857142857165" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="430.74227891840286" cy="145.91428571428582" r="5.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="373.42426547657533" cy="187.4000000000002" r="5.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="298.51008014893785" cy="280.7428571428569" r="5.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="518.4522251868962" cy="87.14285714285717" r="5.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="467.4765636931078" cy="132.08571428571418" r="5.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="414.10218926176566" cy="149.37142857142845" r="5.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="141.38868298686117" cy="408.65714285714273" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2.2"/>
+<circle cx="217.37765622793668" cy="266.9142857142858" r="5" fill="#ffffff" stroke="#f47230" stroke-width="2.2"/>
+<polygon points="106.76880121216266,342.38571428571413 114.26880121216266,349.88571428571413 106.76880121216266,357.38571428571413 99.26880121216266,349.88571428571413" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="187.06090255803957,266.32857142857165 194.56090255803957,273.82857142857165 187.06090255803957,281.32857142857165 179.56090255803957,273.82857142857165" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="173.18827448350817,387.32857142857165 180.68827448350817,394.82857142857165 173.18827448350817,402.32857142857165 165.68827448350817,394.82857142857165" fill="#257de0" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="178.72348679955752,342.38571428571413 186.22348679955752,349.88571428571413 178.72348679955752,357.38571428571413 171.22348679955752,349.88571428571413" fill="#257de0" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="195.7708720475087,304.3571428571429 203.2708720475087,311.8571428571429 195.7708720475087,319.3571428571429 188.2708720475087,311.8571428571429" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="202.55733038486594,307.8142857142855 210.05733038486594,315.3142857142855 202.55733038486594,322.8142857142855 195.05733038486594,315.3142857142855" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="206.86907926413207,283.61428571428587 214.36907926413207,291.11428571428587 206.86907926413207,298.61428571428587 199.36907926413207,291.11428571428587" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="201.23167001639445,335.47142857142876 208.73167001639445,342.97142857142876 201.23167001639445,350.47142857142876 193.73167001639445,342.97142857142876" fill="#257de0" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="250.39619808277618,249.04285714285732 257.8961980827762,256.5428571428573 250.39619808277618,264.0428571428573 242.89619808277618,256.5428571428573" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="255.50044376020725,252.5 263.00044376020725,260.0 255.50044376020725,267.5 248.00044376020725,260.0" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="259.3196170784315,259.4142857142858 266.8196170784315,266.9142857142858 259.3196170784315,274.4142857142858 251.81961707843152,266.9142857142858" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="259.58762706312206,221.38571428571407 267.08762706312206,228.88571428571407 259.58762706312206,236.38571428571407 252.08762706312206,228.88571428571407" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<polygon points="263.275684647543,221.38571428571407 270.775684647543,228.88571428571407 263.275684647543,236.38571428571407 255.77568464754302,228.88571428571407" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="263.275684647543,231.75714285714304 270.775684647543,239.25714285714304 263.275684647543,246.75714285714304 255.77568464754302,239.25714285714304" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="263.5346504180137,228.2999999999999 271.0346504180137,235.7999999999999 263.5346504180137,243.2999999999999 256.0346504180137,235.7999999999999" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<polygon points="263.275684647543,231.75714285714304 270.775684647543,239.25714285714304 263.275684647543,246.75714285714304 255.77568464754302,239.25714285714304" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<text x="313.0" y="479.0" font-size="11.5" fill="#191919" text-anchor="start">T-l6</text>
+<text x="255.0" y="423.7" font-size="11.5" fill="#191919" text-anchor="start">T-l9</text>
+<text x="171.5" y="414.8" font-size="11.5" fill="#191919" text-anchor="middle">T-l11</text>
+<text x="430.7" y="165.9" font-size="11.5" fill="#191919" text-anchor="middle">S-l6</text>
+<text x="373.4" y="207.4" font-size="11.5" fill="#191919" text-anchor="middle">S-l9</text>
+<text x="307.5" y="295.7" font-size="11.5" fill="#191919" text-anchor="start">S-l11</text>
+<text x="509.5" y="78.1" font-size="11.5" fill="#191919" text-anchor="end">B-l6</text>
+<text x="458.5" y="123.1" font-size="11.5" fill="#191919" text-anchor="end">B-l9</text>
+<text x="405.1" y="140.4" font-size="11.5" fill="#191919" text-anchor="end">B-l11</text>
+<text x="223.4" y="288.9" font-size="11.5" fill="#191919" text-anchor="start">rand1-S-l11</text>
+<text x="96.8" y="340.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">T e192 ℓ11</text>
+<text x="177.1" y="264.8" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ11</text>
+<text x="249.6" y="219.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ10</text>
+<rect x="315.68028426629144" y="318.77142857142866" width="172" height="130" fill="#ffffff" stroke="#e6e6e6"/>
+<circle cx="330.68028426629144" cy="334.77142857142866" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.7" y="338.8" font-size="12" fill="#191919" text-anchor="start">AutoFormer-T</text>
+<circle cx="330.68028426629144" cy="354.77142857142866" r="5.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.7" y="358.8" font-size="12" fill="#191919" text-anchor="start">AutoFormer-S</text>
+<circle cx="330.68028426629144" cy="374.77142857142866" r="5.5" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.7" y="378.8" font-size="12" fill="#191919" text-anchor="start">AutoFormer-B</text>
+<circle cx="330.68028426629144" cy="394.77142857142866" r="5" fill="#ffffff" stroke="#5c5c5c" stroke-width="2.2"/>
+<text x="347.7" y="398.8" font-size="12" fill="#191919" text-anchor="start">random subnet</text>
+<polygon points="330.68028426629144,407.27142857142866 338.18028426629144,414.77142857142866 330.68028426629144,422.27142857142866 323.18028426629144,414.77142857142866" fill="#5c5c5c" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.7" y="418.8" font-size="12" fill="#191919" text-anchor="start">NAS search</text>
+<line x1="321.68028426629144" y1="434.77142857142866" x2="339.68028426629144" y2="434.77142857142866" stroke="#191919" stroke-width="2"/>
+<text x="347.7" y="438.8" font-size="12" fill="#191919" text-anchor="start">front (≤ 60 s, ≤ 1 GiB)</text>
+</svg>

@@ -36,7 +36,7 @@
 <text x="58.0" y="91.1" font-size="12" fill="#5c5c5c" text-anchor="end">86</text>
 <line x1="66" y1="18.0" x2="542" y2="18.0" stroke="#e6e6e6"/>
 <text x="58.0" y="22.0" font-size="12" fill="#5c5c5c" text-anchor="end">88</text>
-<rect x="66" y="18" width="476" height="484" fill="none" stroke="#5c5c5c" stroke-width="1"/>
+<rect x="66" y="18" width="476" height="484" fill="none" stroke="#5c5c5c"/>
 <text x="304.0" y="544.0" font-size="14" fill="#191919" text-anchor="middle">Proxy accuracy (%)</text>
 <text x="20.0" y="260.0" font-size="14" fill="#191919" text-anchor="middle" transform="rotate(-90 20 260.0)">Full NICv2-391 final accuracy (%)</text>
 <line x1="92.44444444444444" y1="495.76565676315164" x2="510.2666666666666" y2="38.806424958558125" stroke="#5c5c5c" stroke-width="1.5" stroke-dasharray="6 4"/>
