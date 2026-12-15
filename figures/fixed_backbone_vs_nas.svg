@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="470" viewBox="0 0 740 470" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif">
+<rect width="740" height="470" fill="#ffffff"/>
+<line x1="97.8" y1="30" x2="97.8" y2="408" stroke="#e6e6e6"/>
+<text x="97.8" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">6</text>
+<line x1="165.5" y1="30" x2="165.5" y2="408" stroke="#e6e6e6"/>
+<text x="165.5" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">7</text>
+<line x1="233.2" y1="30" x2="233.2" y2="408" stroke="#e6e6e6"/>
+<text x="233.2" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">8</text>
+<line x1="300.8" y1="30" x2="300.8" y2="408" stroke="#e6e6e6"/>
+<text x="300.8" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">9</text>
+<line x1="368.5" y1="30" x2="368.5" y2="408" stroke="#e6e6e6"/>
+<text x="368.5" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">10</text>
+<line x1="436.2" y1="30" x2="436.2" y2="408" stroke="#e6e6e6"/>
+<text x="436.2" y="426.0" font-size="12" fill="#5c5c5c" text-anchor="middle">11</text>
+<text x="267.0" y="448.0" font-size="13.5" fill="#191919" text-anchor="middle">Cut point ℓ (blocks 1..ℓ frozen)</text>
+<line x1="64" y1="408.0" x2="470" y2="408.0" stroke="#e6e6e6"/>
+<text x="56.0" y="412.0" font-size="12" fill="#5c5c5c" text-anchor="end">74</text>
+<line x1="64" y1="354.0" x2="470" y2="354.0" stroke="#e6e6e6"/>
+<text x="56.0" y="358.0" font-size="12" fill="#5c5c5c" text-anchor="end">76</text>
+<line x1="64" y1="300.0" x2="470" y2="300.0" stroke="#e6e6e6"/>
+<text x="56.0" y="304.0" font-size="12" fill="#5c5c5c" text-anchor="end">78</text>
+<line x1="64" y1="246.0" x2="470" y2="246.0" stroke="#e6e6e6"/>
+<text x="56.0" y="250.0" font-size="12" fill="#5c5c5c" text-anchor="end">80</text>
+<line x1="64" y1="192.0" x2="470" y2="192.0" stroke="#e6e6e6"/>
+<text x="56.0" y="196.0" font-size="12" fill="#5c5c5c" text-anchor="end">82</text>
+<line x1="64" y1="138.0" x2="470" y2="138.0" stroke="#e6e6e6"/>
+<text x="56.0" y="142.0" font-size="12" fill="#5c5c5c" text-anchor="end">84</text>
+<line x1="64" y1="84.0" x2="470" y2="84.0" stroke="#e6e6e6"/>
+<text x="56.0" y="88.0" font-size="12" fill="#5c5c5c" text-anchor="end">86</text>
+<line x1="64" y1="30.0" x2="470" y2="30.0" stroke="#e6e6e6"/>
+<text x="56.0" y="34.0" font-size="12" fill="#5c5c5c" text-anchor="end">88</text>
+<text x="18.0" y="219.0" font-size="13.5" fill="#191919" text-anchor="middle" transform="rotate(-90 18 219.0)">Full NICv2-391 final accuracy (%)</text>
+<path d="M97.8,84.0 L300.8,119.1 L436.2,132.6" fill="none" stroke="#00b894" stroke-width="2"/>
+<circle cx="97.8" cy="84.0" r="5" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
+<circle cx="300.8" cy="119.1" r="5" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
+<circle cx="436.2" cy="132.6" r="5" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
+<text x="107.8" y="74.0" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">AutoFormer-B</text>
+<path d="M97.8,129.9 L300.8,162.3 L436.2,235.2" fill="none" stroke="#f47230" stroke-width="2"/>
+<circle cx="97.8" cy="129.9" r="5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<circle cx="300.8" cy="162.3" r="5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<circle cx="436.2" cy="235.2" r="5" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+<text x="107.8" y="119.9" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">AutoFormer-S</text>
+<path d="M97.8,378.3 L300.8,335.1 L436.2,324.3" fill="none" stroke="#257de0" stroke-width="2"/>
+<circle cx="97.8" cy="378.3" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<circle cx="300.83333333333337" cy="335.0999999999999" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<circle cx="436.16666666666663" cy="324.3000000000002" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="107.8" y="402.3" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">AutoFormer-T</text>
+<polygon points="444.28666666666663,299.61000000000007 451.78666666666663,307.11000000000007 444.28666666666663,314.61000000000007 436.78666666666663,307.11000000000007" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
+<text x="455.3" y="311.1" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">nas-p0 77.7</text>
+<polygon points="444.28666666666663,228.33000000000004 451.78666666666663,235.83000000000004 444.28666666666663,243.33000000000004 436.78666666666663,235.83000000000004" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<text x="455.3" y="239.8" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">nas-p2 80.4</text>
+<polygon points="376.61999999999995,192.69000000000025 384.11999999999995,200.19000000000025 376.61999999999995,207.69000000000025 369.11999999999995,200.19000000000025" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
+<text x="387.6" y="204.2" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">nas-p12 81.7</text>
+<text x="447.2" y="340.3" font-size="11" fill="#5c5c5c" text-anchor="start">best feasible official</text>
+<rect x="64" y="30" width="406" height="378" fill="none" stroke="#5c5c5c"/>
+<rect x="570" y="34" width="162" height="70" fill="#ffffff" stroke="#e6e6e6"/>
+<circle cx="585" cy="50" r="5.5" fill="#5c5c5c" stroke="#ffffff" stroke-width="1.5"/>
+<text x="602.0" y="54.0" font-size="11.5" fill="#191919" text-anchor="start">official, feasible</text>
+<circle cx="585" cy="70" r="5" fill="#ffffff" stroke="#5c5c5c" stroke-width="2"/>
+<text x="602.0" y="74.0" font-size="11.5" fill="#191919" text-anchor="start">official, infeasible</text>
+<polygon points="585,82.5 592.5,90 585,97.5 577.5,90" fill="#5c5c5c" stroke="#ffffff" stroke-width="1.5"/>
+<text x="602.0" y="94.0" font-size="11.5" fill="#191919" text-anchor="start">NAS, 3-seed mean</text>
+<text x="572.0" y="140.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600">Feasible = ≤ 60 s and ≤ 1 GiB</text>
+<text x="572.0" y="157.0" font-size="11" fill="#191919" text-anchor="start" font-weight="600">T_learn, memory (Pi LUT):</text>
+<text x="572.0" y="174.0" font-size="11" fill="#5c5c5c" text-anchor="start">T-l6: 64 s, 983 MiB</text>
+<text x="572.0" y="191.0" font-size="11" fill="#5c5c5c" text-anchor="start">T-l9: 38 s, 751 MiB</text>
+<text x="572.0" y="208.0" font-size="11" fill="#5c5c5c" text-anchor="start">T-l11: 20 s, 590 MiB</text>
+<text x="572.0" y="225.0" font-size="11" fill="#5c5c5c" text-anchor="start">S-l11: 60 s, 916 MiB</text>
+<text x="572.0" y="242.0" font-size="11" fill="#5c5c5c" text-anchor="start">S-l6, S-l9, all B: over both</text>
+</svg>
