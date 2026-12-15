@@ -60,10 +60,10 @@
 - [ ] remat 接進成本模型：搜尋時用記憶體公式 + Rockmate 實測倍率（ℓ 9 ×1.23、ℓ 6 ×1.31）估算，不對每個候選解 ILP；和 teenSpirit 對介面
 - [x] 正式 NAS（Nano5，`--fitness acc`，切點 6–12，30 代，樹莓派時間）：評估 2507 個、可行 1550、時間淘汰 874（記憶體只 83），代理 1542 個約 67 分。最佳 small e320 ℓ=10：代理 75.1%、T_learn 44 s、785 MiB，比所有官方子網路的代理分數高；前 10 名幾乎相同。結果 `output/nas_acc/20261214-013959.json`（`REPORT-nas.md` §11）
 - [x] 第二階段：Pareto 前緣 14 個 + 前 3 名用完整實驗重排。限制內最好 small e320 ℓ=10 完整 81.9%（43 s），比官方 T-l11 高 4.8、比隨機 S-l11 高 1.1；前緣 11 s 78.4% → 23 s 80.6% → 43 s 81.9%。代理高估 NAS 候選平均 4.6、最多 7.4 個百分點（`REPORT-nas.md` §11）
-- [x] 論文用圖 3 張：代理驗證、選擇偏差、準確率 vs 樹莓派時間（`figures/`，`scripts/plot_proxy_vs_full.py`）
+- [x] 論文用圖 3 張：代理驗證、選擇偏差、準確率 vs 樹莓派時間（含 3 個 seed 的範圍）（`figures/`，`scripts/plot_proxy_vs_full.py`）
 - [ ] 和組員決定：時間上限（60 s 是目前最主要的限制，放寬會改變結果）、fitness 用 Acc/T 還是「限制內準確率最高」（目前跑的是後者）
 - [ ] （可選）fitness = Acc/T 再跑一次（`--out-dir output/nas_acct`），等前一個跑完再送，不要同時跑
-- [ ] 前緣 nas-p0（11 s）、nas-p2（23 s）、nas-p12（43 s）和對照 T-l11、rand1-S-l11 × 3 seed，確認 NAS 比官方和隨機好多少
+- [x] 前緣 nas-p0（11 s）、nas-p2（23 s）、nas-p12（43 s）和對照 T-l11、rand1-S-l11 × 3 seed（`src.seeds`）：nas-p12 81.7 ± 0.2%，比 T-l11 高 4.7 ± 0.3（3 個 seed 都贏）；比隨機 rand1-S-l11 只高 1.2 ± 1.3（不顯著）；nas-p2 和隨機打平但快 7 s；nas-p0 對 T-l11 +0.8 ± 0.8（不顯著）（`REPORT-nas.md` §11，圖 c 加了 seed 範圍）
 - [ ] 固定 backbone 列舉對照組：small e320 / e384 × ℓ 10–12 等少數宏觀設定，看 NAS 的逐層微調實際貢獻多少
 - [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Nano5 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉

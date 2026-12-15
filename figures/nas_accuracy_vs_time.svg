@@ -63,9 +63,24 @@
 <polygon points="263.275684647543,231.75714285714304 270.775684647543,239.25714285714304 263.275684647543,246.75714285714304 255.77568464754302,239.25714285714304" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
 <polygon points="263.5346504180137,228.2999999999999 271.0346504180137,235.7999999999999 263.5346504180137,243.2999999999999 256.0346504180137,235.7999999999999" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
 <polygon points="263.275684647543,231.75714285714304 270.775684647543,239.25714285714304 263.275684647543,246.75714285714304 255.77568464754302,239.25714285714304" fill="#f47230" stroke="#ffffff" stroke-width="1.5" opacity="0.55"/>
+<line x1="171.5" y1="405.5" x2="171.5" y2="394.8" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="167.5" y1="405.5" x2="175.5" y2="405.5" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="167.5" y1="394.8" x2="175.5" y2="394.8" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="217.4" y1="319.5" x2="217.4" y2="241.0" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="213.4" y1="319.5" x2="221.4" y2="319.5" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="213.4" y1="241.0" x2="221.4" y2="241.0" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="106.8" y1="401.1" x2="106.8" y2="350.2" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="102.8" y1="401.1" x2="110.8" y2="401.1" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="102.8" y1="350.2" x2="110.8" y2="350.2" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="187.1" y1="287.3" x2="187.1" y2="274.9" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="183.1" y1="287.3" x2="191.1" y2="287.3" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="183.1" y1="274.9" x2="191.1" y2="274.9" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="259.6" y1="244.1" x2="259.6" y2="230.3" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="255.6" y1="244.1" x2="263.6" y2="244.1" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="255.6" y1="230.3" x2="263.6" y2="230.3" stroke="#5c5c5c" stroke-width="1.5"/>
 <text x="313.0" y="479.0" font-size="11.5" fill="#191919" text-anchor="start">T-l6</text>
 <text x="255.0" y="423.7" font-size="11.5" fill="#191919" text-anchor="start">T-l9</text>
-<text x="171.5" y="414.8" font-size="11.5" fill="#191919" text-anchor="middle">T-l11</text>
+<text x="181.5" y="411.8" font-size="11.5" fill="#191919" text-anchor="start">T-l11</text>
 <text x="430.7" y="165.9" font-size="11.5" fill="#191919" text-anchor="middle">S-l6</text>
 <text x="373.4" y="207.4" font-size="11.5" fill="#191919" text-anchor="middle">S-l9</text>
 <text x="307.5" y="295.7" font-size="11.5" fill="#191919" text-anchor="start">S-l11</text>
@@ -76,7 +91,7 @@
 <text x="96.8" y="340.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">T e192 ℓ11</text>
 <text x="177.1" y="264.8" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ11</text>
 <text x="249.6" y="219.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ10</text>
-<rect x="315.68028426629144" y="318.77142857142866" width="172" height="130" fill="#ffffff" stroke="#e6e6e6"/>
+<rect x="315.68028426629144" y="318.77142857142866" width="172" height="150" fill="#ffffff" stroke="#e6e6e6"/>
 <circle cx="330.68028426629144" cy="334.77142857142866" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
 <text x="347.7" y="338.8" font-size="12" fill="#191919" text-anchor="start">AutoFormer-T</text>
 <circle cx="330.68028426629144" cy="354.77142857142866" r="5.5" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
@@ -89,4 +104,8 @@
 <text x="347.7" y="418.8" font-size="12" fill="#191919" text-anchor="start">NAS search</text>
 <line x1="321.68028426629144" y1="434.77142857142866" x2="339.68028426629144" y2="434.77142857142866" stroke="#191919" stroke-width="2"/>
 <text x="347.7" y="438.8" font-size="12" fill="#191919" text-anchor="start">front (≤ 60 s, ≤ 1 GiB)</text>
+<line x1="330.7" y1="461.8" x2="330.7" y2="447.8" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="326.7" y1="461.8" x2="334.7" y2="461.8" stroke="#5c5c5c" stroke-width="1.5"/>
+<line x1="326.7" y1="447.8" x2="334.7" y2="447.8" stroke="#5c5c5c" stroke-width="1.5"/>
+<text x="347.7" y="458.8" font-size="12" fill="#191919" text-anchor="start">range over 3 seeds</text>
 </svg>

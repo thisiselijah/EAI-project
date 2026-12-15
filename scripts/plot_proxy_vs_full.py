@@ -9,6 +9,8 @@ Data (Nano5 H100, Learn mode, lr 0.01, 1 seed):
   validation: job 524916; NAS trial: output/nas_nano5/20261212-013551.json (+ its validation);
   official search + stage-2 rerank: output/nas_acc/20261214-013959.json, output/proxy/validation_20261215-020129.json.
   T_learn / memory: src.nas.AnalyticCost with the Pi block LUT (output/block_lut/caatlab_20261212-172306.csv).
+  Fig c also shows, for 5 subnets, the range of the final accuracy over seeds 0 / 1 / 2
+  (src.seeds, output/seeds_nano5/summary_20261215-034503.json); every marker is still seed 0.
 
   python3 scripts/plot_proxy_vs_full.py
   for f in proxy_validation proxy_selection_bias nas_accuracy_vs_time; do   # macOS: PNG via QuickLook (square, 4x)
@@ -128,6 +130,8 @@ def legend(x, y, entries, width=150):
         if kind == "fit":
             out.append(f'<line x1="{x + 6}" y1="{yy - 4}" x2="{x + 24}" y2="{yy - 4}" stroke="{INK2}" '
                        f'stroke-width="1.5" stroke-dasharray="6 4"/>')
+        elif kind == "range":
+            out += whisker(x + 15, yy + 3, yy - 11)
         elif kind == "front":
             out.append(f'<line x1="{x + 6}" y1="{yy - 4}" x2="{x + 24}" y2="{yy - 4}" stroke="{INK}" stroke-width="2"/>')
         else:
@@ -194,12 +198,25 @@ def front(rows):
 
 
 LABEL_C = {
-    "T-l6": (8, 15, "start"), "T-l9": (9, 15, "start"), "T-l11": (0, 20, "middle"),
+    "T-l6": (8, 15, "start"), "T-l9": (9, 15, "start"), "T-l11": (10, 17, "start"),
     "S-l6": (0, 20, "middle"), "S-l9": (0, 20, "middle"), "S-l11": (9, 15, "start"),
     "B-l6": (-9, -9, "end"), "B-l9": (-9, -9, "end"), "B-l11": (-9, -9, "end"),
     "rand1-S-l11": (6, 22, "start"),
 }
 FRONT_NAME = {"nas-p0": "T e192 ℓ11", "nas-p2": "S e320 ℓ11", "nas-p12": "S e320 ℓ10"}
+
+# full final accuracy (%) for seeds 0 / 1 / 2 (src.seeds)
+SEEDS = {
+    "nas-p0": (78.39, 76.92, 77.90), "nas-p2": (80.57, 80.35, 80.21), "nas-p12": (81.86, 81.46, 81.77),
+    "T-l11": (77.10, 77.06, 76.79), "rand1-S-l11": (80.79, 81.55, 79.28),
+}
+
+
+def whisker(x, lo, hi, cap=4):
+    st = f'stroke="{INK2}" stroke-width="1.5"'
+    return [f'<line x1="{x:.1f}" y1="{lo:.1f}" x2="{x:.1f}" y2="{hi:.1f}" {st}/>',
+            f'<line x1="{x - cap:.1f}" y1="{lo:.1f}" x2="{x + cap:.1f}" y2="{lo:.1f}" {st}/>',
+            f'<line x1="{x - cap:.1f}" y1="{hi:.1f}" x2="{x + cap:.1f}" y2="{hi:.1f}" {st}/>']
 
 
 def fig_time(rows):
@@ -218,6 +235,9 @@ def fig_time(rows):
     for name, sn, kind, p, f, t, m in sorted(rows, key=lambda r: r[2] == "nas"):
         out.append(marker(kind, fr.sx(t), fr.sy(f), COLOR[sn], opacity=0.55 if kind == "nas" and r_not_front(name, nas_front) else 1.0))
     for name, sn, kind, p, f, t, m in rows:
+        if name in SEEDS:
+            out += whisker(fr.sx(t), fr.sy(min(SEEDS[name])), fr.sy(max(SEEDS[name])))
+    for name, sn, kind, p, f, t, m in rows:
         x, y = fr.sx(t), fr.sy(f)
         if name in LABEL_C:
             dx, dy, anc = LABEL_C[name]
@@ -227,7 +247,8 @@ def fig_time(rows):
     out += legend(fr.sx(70), fr.sy(79.3), [
         ("official", COLOR["T"], SUPERNET["T"]), ("official", COLOR["S"], SUPERNET["S"]),
         ("official", COLOR["B"], SUPERNET["B"]), ("random", INK2, "random subnet"),
-        ("nas", INK2, "NAS search"), ("front", INK, "front (≤ 60 s, ≤ 1 GiB)")], width=172)
+        ("nas", INK2, "NAS search"), ("front", INK, "front (≤ 60 s, ≤ 1 GiB)"),
+        ("range", INK2, "range over 3 seeds")], width=172)
     return out
 
 
