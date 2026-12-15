@@ -27,7 +27,7 @@
 - [x] 整個 process 壓進 1 GB：VmHWM 979 / 988 MiB（快取不存權重；每步預算扣掉 Rockmate 常駐 62 / 77–90 MiB，`REPORT.md` §8）
 - [x] 排除樹莓派電壓不足（換電源後 5 分鐘滿載 `throttled=0x0`）
 - [x] 沒有降頻的情況下重量 PyTorch 原生的每步時間：Rockmate 倍率 ℓ = 9 ×1.23、ℓ = 6 ×1.31（`REPORT.md` §11.1）
-- [ ] 和組員討論時間上限：AutoFormer-S 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過 60 s
+- [x] 時間上限：維持 60 s（2026-12-15 決定；提案簡報 p.19 寫的是 ≤ 5 min，報告要說明）。AutoFormer-S 學一個新物件 ℓ = 9 約 137 s、ℓ = 6 約 251 s，超過上限
 - [x] 在 cgroup 1 GB 下實測：`systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 ...`，ℓ = 9 / 6 的 cgroup 峰值 962 / 896 MiB，沒有 OOM（`REPORT.md` §8）
 
 **子網路與成本模型**
@@ -61,8 +61,10 @@
 - [x] 正式 NAS（Nano5，`--fitness acc`，切點 6–12，30 代，樹莓派時間）：評估 2507 個、可行 1550、時間淘汰 874（記憶體只 83），代理 1542 個約 67 分。最佳 small e320 ℓ=10：代理 75.1%、T_learn 44 s、785 MiB，比所有官方子網路的代理分數高；前 10 名幾乎相同。結果 `output/nas_acc/20261214-013959.json`（`REPORT-nas.md` §11）
 - [x] 第二階段：Pareto 前緣 14 個 + 前 3 名用完整實驗重排。限制內最好 small e320 ℓ=10 完整 81.9%（43 s），比官方 T-l11 高 4.8、比隨機 S-l11 高 1.1；前緣 11 s 78.4% → 23 s 80.6% → 43 s 81.9%。代理高估 NAS 候選平均 4.6、最多 7.4 個百分點（`REPORT-nas.md` §11）
 - [x] 論文用圖 3 張：代理驗證、選擇偏差、準確率 vs 樹莓派時間（含 3 個 seed 的範圍）（`figures/`，`scripts/plot_proxy_vs_full.py`）
-- [ ] 和組員決定：時間上限（60 s 是目前最主要的限制，放寬會改變結果）、fitness 用 Acc/T 還是「限制內準確率最高」（目前跑的是後者）
-- [ ] （可選）fitness = Acc/T 再跑一次（`--out-dir output/nas_acct`），等前一個跑完再送，不要同時跑
+- [x] 決定（2026-12-15）：時間上限維持 60 s、fitness 用「限制內準確率最高」（Acc）；demo 用 nas-p12（small e320 ℓ=10，T_learn 估計 43 s、785 MiB，完整 81.7 ± 0.2%，不需要 remat）
+- [x] remat 時間接 Rockmate 實測倍率：`src/nas.py --remat-time rockmate`（記憶體仍用 checkpoint 估計；時間 = 不 remat 的 T_train × ℓ 6 ×1.315 / ℓ 9 ×1.229，其他 ℓ 線性內插）。官方 S-l6 / S-l9 估 249 / 141 s，Pi 實測 251 / 137 s（舊的 checkpoint 估計 214 / 124 s）。預設仍是 checkpoint，60 s 的結果不變
+- [ ] 試跑 5 min + Rockmate（提案設定；60 s 的結果保留）：`--fitness acc --learn-limit 300 --remat-time rockmate --cuts 6 7 8 9 10 11 12 --generations 30 --out-dir output/nas_5min`。本機用假準確率乾跑：可行 300 個裡 253 個要 remat，base 全部被記憶體淘汰。跑完再做第二階段完整重排（和 S-l6 / S-l9 + Rockmate 比）
+- [x] ~~（可選）fitness = Acc/T 再跑一次~~：不跑。試跑已經顯示 Acc/T 會退化成選最快的模型（前 10 名都是 tiny ℓ=11；準確率只差約 1.15 倍、時間差約 40 倍），時間上限和 remat 都不起作用；正式搜尋用「限制內準確率最高」
 - [x] 前緣 nas-p0（11 s）、nas-p2（23 s）、nas-p12（43 s）和對照 T-l11、rand1-S-l11 × 3 seed（`src.seeds`）：nas-p12 81.7 ± 0.2%，比 T-l11 高 4.7 ± 0.3（3 個 seed 都贏）；比隨機 rand1-S-l11 只高 1.2 ± 1.3（不顯著）；nas-p2 和隨機打平但快 7 s；nas-p0 對 T-l11 +0.8 ± 0.8（不顯著）（`REPORT-nas.md` §11，圖 c 加了 seed 範圍）
 - [ ] 固定 backbone 列舉對照組：small e320 / e384 × ℓ 10–12 等少數宏觀設定，看 NAS 的逐層微調實際貢獻多少
 - [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Nano5 跑 NICv2-391 的 3 個 seed
@@ -83,7 +85,11 @@
 
 ## Demo 和結果
 
-- [ ] Demo：Recognize → 新物件 → Learn → 再辨識，顯示時間和記憶體
+- [ ] Demo：Recognize → 新物件 → Learn → 再辨識，顯示時間和記憶體（模型 nas-p12；輸入照提案用 CORe50 以 20 fps 重播，不用相機）
+  - [ ] 匯出 nas-p12 給 Pi（`autoformer_cl/export_subnet.py --genome`），附參考輸出
+  - [ ] Pi 上用 `src.cl --subnet` 跑通 nas-p12 的 latent replay，cgroup 1G 實測 T_learn、峰值記憶體、溫度
+  - [ ] 起始狀態離線準備：先學好的物件的 Plastic 權重 + buffer，打包帶到 Pi（台上不跑初始訓練）
+  - [ ] demo 程式和畫面：預測、T_learn 計時、cgroup `memory.peak`、溫度
 - [ ] NICv2 的準確度和遺忘曲線
 - [ ] NAS 對照組的取捨圖（仿 base paper Fig. 4）
 

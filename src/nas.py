@@ -319,7 +319,11 @@ class AnalyticCost:
              用 S ℓ=11 一個點推的；對 S 準，對 tiny 低估約 2 倍）。
     remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算；
              時間 × (1 + recompute_overhead × 這 k 個 block 占可訓練段時間的比例)
-             （checkpoint 全部 block 約 1.15 倍，REPORT.md §6；Rockmate 倍率還沒接）。
+             （checkpoint 全部 block 約 1.15 倍，REPORT.md §6）。
+             remat_time="rockmate"：能不能壓進預算仍用上面的 checkpoint 記憶體估計（和 Pi 上 Rockmate 實測的
+             VmHWM 差 < 5 MiB），時間改成「不 remat 的 T_train × Pi 上 Rockmate 實測倍率」
+             （output/learn_rockmate/ratio_l{6,9}.json：ℓ 6 ×1.315、ℓ 9 ×1.229，其他 ℓ 線性內插／外插，最小 1）。
+             checkpoint 估計比 Rockmate 實測低 10–15%（S-l9 124 對 137 s、S-l6 214 對 251 s）。
     """
 
     batch: int = 64  # 第 12 項（2026-12-10）：128 → 64
@@ -330,6 +334,8 @@ class AnalyticCost:
     buffer_fp16: bool = True  # 第 12 項的省記憶體選項，和 src.cl.LearnConfig 同名
     concat: bool = False
     lut: Optional[str] = DEFAULT_LUT  # block 時間查找表；None = 用 FLOPs 估計
+    remat_time: str = "checkpoint"  # remat 的時間：checkpoint 估計，或 rockmate（Pi 實測倍率）
+    rockmate_ratio: Tuple[Tuple[int, float], ...] = ((6, 1.315), (9, 1.229))  # (ℓ, 每步時間倍率)，AutoFormer-S
 
     def __post_init__(self):
         self._lut = None
@@ -395,11 +401,20 @@ class AnalyticCost:
     def cost(self, g: Genome) -> Cost:
         return self._cost(g, 0)
 
+    def rockmate_factor(self, cut: int) -> float:
+        (l0, r0), (l1, r1) = self.rockmate_ratio
+        return max(1.0, r0 + (r1 - r0) * (cut - l0) / (l1 - l0))
+
     def remat(self, g: Genome, budget_bytes: int) -> Optional[Cost]:
         for k in range(1, len(self._blocks(g)) + 1):
             c = self._cost(g, k)
             if c.memory_bytes <= budget_bytes:
-                c.remat = {"method": "checkpoint", "blocks": k}
+                if self.remat_time == "rockmate":
+                    r = self.rockmate_factor(g.cut)
+                    c.train_s = self._cost(g, 0).train_s * r
+                    c.remat = {"method": "rockmate", "blocks": k, "ratio": round(r, 3)}
+                else:
+                    c.remat = {"method": "checkpoint", "blocks": k}
                 return c
         return None
 
@@ -709,6 +724,8 @@ def main():
     p.add_argument("--learn-limit", type=float, default=60.0, help="學一個新物件的時間上限（秒）")
     p.add_argument("--fitness", choices=list(FITNESS), default="acc_per_time",
                    help="acc_per_time = Acc / T_train（base paper）；acc = 限制內準確率最高")
+    p.add_argument("--remat-time", choices=["checkpoint", "rockmate"], default="checkpoint",
+                   help="超過預算時 remat 的時間：checkpoint 估計，或 Pi 上 Rockmate 實測倍率（記憶體都用 checkpoint 估計）")
     p.add_argument("--lut", default=DEFAULT_LUT, help="樹莓派 block 時間查找表（CSV）；空字串 = 用 FLOPs 估計")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", default="output/nas")
@@ -737,7 +754,8 @@ def main():
     else:
         accuracy = FakeAccuracy()
         print("⚠ 準確率是假的：結果只用來檢查流程，不能當實驗結果")
-    cost = AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat, lut=a.lut or None)
+    cost = AnalyticCost(batch=a.batch, buffer_fp16=a.buffer_fp16, concat=a.concat, lut=a.lut or None,
+                        remat_time=a.remat_time)
     print(f"成本模型：記憶體 utils.memory（樹莓派校正）；時間 {cost.time_source}")
     ev = Evaluator(cost, accuracy, budget, learn, fitness=a.fitness)
     print(f"fitness：{FITNESS[a.fitness]}；記憶體預算 {a.budget_mib:g} MiB")

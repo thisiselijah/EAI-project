@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 國網 nano5：M2 第 16 項「NAS 試跑」——演化搜尋 + CORe50 代理準確率（時間模型還是佔位的）
+# 國網 nano5：NAS——演化搜尋 + CORe50 代理準確率（時間用樹莓派 block 查找表；--remat-time rockmate 用 Pi 實測的 Rockmate 倍率）
 #
 # 送出（在專案根目錄）：
 #   mkdir -p logs && DATA_DIR=data/core50 sbatch scripts/nano5/nas.sbatch
