@@ -190,6 +190,7 @@ cd ~/EAI-project && git pull && mkdir -p logs && DATA_DIR=data/core50 sbatch scr
 
 | 檔案 | 內容 |
 |---|---|
+| `splits/core50/` | 訓練 / 測試的檔案清單（放在 GitHub 上）；`python scripts/make_core50_split.py` 依清單把影像分成 `train/`、`test/` 資料夾，見該資料夾的 README |
 | `src/core50.py` | 讀清單、載入影像、時間降採樣（`subsample`）；`uv run python -m src.core50 --check` 檢查資料 |
 | `data/core50/`（不在 git 裡） | 影像（`core50_128x128/`）、NICv2 清單（`filelists_NICv2/`）、精簡測試集清單 |
 | `src/cl.py` | `run_stream`：第 0 批 → 第 1–390 批，定期評估；`--full-test` 用完整測試集 |
