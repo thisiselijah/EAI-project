@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>樹莓派上的持續物件學習</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="title">
+    <h1>樹莓派上的持續物件學習</h1>
+    <span class="sub">NAS 選出的 nas-p12 · latent replay · 1 GiB 記憶體內</span>
+  </div>
+  <ol class="stages" id="stages">
+    <li data-stage="1"><b>1</b> 辨識</li>
+    <li data-stage="2"><b>2</b> 新物件</li>
+    <li data-stage="3"><b>3</b> 在 Pi 上學</li>
+    <li data-stage="4"><b>4</b> 再辨識</li>
+  </ol>
+  <div class="badges">
+    <span class="badge fake" id="fake-badge" hidden>假資料</span>
+    <span class="badge conn" id="conn">連線中…</span>
+  </div>
+</header>
+
+<main>
+  <section class="card frame-card">
+    <div class="frame-wrap">
+      <img id="frame" alt="目前影格">
+      <div id="frame-ph" class="frame-ph" hidden></div>
+      <span class="mode-tag" id="mode-tag">—</span>
+    </div>
+    <div class="pred">
+      <div class="pred-row"><span class="k">真實</span><span id="truth" class="v">—</span></div>
+      <div class="pred-row"><span class="k">預測</span><span id="pred" class="v big">—</span><span id="verdict" class="verdict"></span></div>
+      <div class="pred-row"><span class="k">信心</span>
+        <div class="minibar"><div id="conf-bar"></div></div><span id="conf" class="v num">—</span></div>
+    </div>
+    <p class="message" id="message">—</p>
+  </section>
+
+  <section class="card metrics">
+    <div class="metric">
+      <div class="metric-head"><h2>學習時間</h2><span class="metric-val"><b id="learn-s">—</b> / <span id="learn-limit">60</span> s</span></div>
+      <div class="bar" id="learn-bar"><div class="fill" id="learn-fill"></div><div class="limit" style="left:100%"></div></div>
+      <div class="phases">
+        <div class="phase" id="ph-frozen"><span>凍結段推論</span><div class="minibar"><div id="frozen-fill"></div></div><span class="num" id="frozen-txt">0 / 60</span></div>
+        <div class="phase" id="ph-train"><span>訓練步</span><div class="minibar"><div id="train-fill"></div></div><span class="num" id="train-txt">0 / 12</span></div>
+      </div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-head"><h2>記憶體</h2><span class="metric-val"><b id="mem-cur">—</b> MiB</span></div>
+      <div class="bar" id="mem-bar"><div class="fill" id="mem-fill"></div><div class="peak" id="mem-peak"></div><div class="limit" style="left:100%"></div></div>
+      <div class="mem-foot"><span>峰值 <b id="mem-peak-txt">—</b> MiB</span><span>上限 <b id="mem-limit">1024</b> MiB</span><span class="src" id="mem-src"></span></div>
+    </div>
+
+    <div class="metric acc">
+      <h2>準確率（最近一次學習）</h2>
+      <div class="acc-grid">
+        <span></span><span class="h">學之前</span><span></span><span class="h">學之後</span>
+        <span class="k">舊物件</span><b id="old-before">—</b><span class="arrow">→</span><b id="old-after">—</b>
+        <span class="k">新物件 <span id="new-name"></span></span><b id="new-before">—</b><span class="arrow">→</span><b id="new-after">—</b>
+      </div>
+    </div>
+
+    <div class="metric">
+      <h2>每個新物件的學習時間</h2>
+      <svg id="history" class="history" role="img" aria-label="學習時間紀錄"></svg>
+      <div class="hist-foot"><span id="hist-summary">還沒學過新物件</span></div>
+    </div>
+  </section>
+
+  <section class="card objects">
+    <div class="obj-head"><h2>認得的物件</h2><span><b id="known-n">0</b> / 50</span></div>
+    <div class="grid" id="grid"></div>
+    <div class="legend"><span class="sw known"></span>已學會<span class="sw new"></span>正在學<span class="sw unknown"></span>還沒學</div>
+  </section>
+</main>
+
+<footer>
+  <span id="sys-temp">溫度 —</span><span id="sys-freq">CPU —</span><span id="sys-thr"></span>
+  <span class="spacer"></span><span>CORe50 NICv2-391 · 輸入 128×128 · 以 20 fps 重播</span>
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
