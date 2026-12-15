@@ -87,7 +87,9 @@
 
 - [ ] Demo：Recognize → 新物件 → Learn → 再辨識，顯示時間和記憶體（模型 nas-p12；輸入照提案用 CORe50 以 20 fps 重播，不用相機）
   - [ ] 匯出 nas-p12 給 Pi（`autoformer_cl/export_subnet.py --genome`），附參考輸出
-  - [ ] Pi 上用 `src.cl --subnet` 跑通 nas-p12 的 latent replay，cgroup 1G 實測 T_learn、峰值記憶體、溫度
+  - [x] 量測工具 `utils/pi_learn.py`：讀匯出的子網路，用 `src.cl.LatentReplay` 跑完整的 Learn mode（隨機資料、buffer 填滿），量 T_learn（凍結段 / 每步）、VmHWM、cgroup `memory.peak`、溫度、throttled，並和 NAS 的估計比較；`--cgroup 1G` 讓每個子網路各自在 systemd-run 的 cgroup 裡跑（Mac 上測過流程）
+  - [ ] Pi 上實測 nas-p12（之後 nas-p2、nas-p0、T-l11、rand1-S-l11）：`uv run python -m utils.pi_learn output/subnets/nas-p12_l10_128.pth --cgroup 1G`；結果 `output/pi_learn/`，估計是 43.0 s / 776 MiB
+  - [ ] Pi 上用 `src.cl --subnet` 跑通 nas-p12 的 latent replay（CORe50 真資料，含資料讀取）
   - [ ] 起始狀態離線準備：先學好的物件的 Plastic 權重 + buffer，打包帶到 Pi（台上不跑初始訓練）
   - [ ] demo 程式和畫面：預測、T_learn 計時、cgroup `memory.peak`、溫度
 - [ ] NICv2 的準確度和遺忘曲線
