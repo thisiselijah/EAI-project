@@ -6,6 +6,9 @@
 #     預設：nas-p0、nas-p2、nas-p12、T-l11、rand1-S-l11 × seed 0 1 2（seed 0 沿用 output/proxy/full/ 的結果）
 #   改候選或 seed：額外參數直接傳給 src.seeds，例如
 #     DATA_DIR=data/core50 sbatch scripts/nano5/seeds.sbatch --names nas-p12 T-l11 --seeds 0 1 2 3 4
+#   完整測試集重算（44972 張，所有 seed 都重跑）+ SLDA 對照組：
+#     DATA_DIR=data/core50 sbatch scripts/nano5/seeds.sbatch --full-test --slda S
+#     15 個完整實驗 + 1 個 SLDA；每次多讀約 4.5 萬張測試影像，估計 1–2 小時
 # 看狀態：squeue -u $USER      看輸出：tail -n 30 logs/eai-seeds-<jobid>.out
 # 結果：output/seeds/（每個 seed 一個 JSON、summary_<時間>.json）；中斷後重新送出會跳過做完的
 #

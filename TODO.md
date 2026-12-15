@@ -66,6 +66,7 @@
 - [ ] 試跑 5 min + Rockmate（提案設定；60 s 的結果保留）：`--fitness acc --learn-limit 300 --remat-time rockmate --budget-mib 950 --cuts 6 7 8 9 10 11 12 --generations 30 --out-dir output/nas_5min`。記憶體預算 950 MiB（留約 7% 安全邊界，對應記憶體公式最多低估 7.9%；60 s 那輪是 1024 MiB，報告要說明）。本機用假準確率乾跑：可行 300 個裡 253 個要 remat，base 全部被記憶體淘汰。跑完再做第二階段完整重排（和 S-l6 / S-l9 + Rockmate 比）
 - [x] ~~（可選）fitness = Acc/T 再跑一次~~：不跑。試跑已經顯示 Acc/T 會退化成選最快的模型（前 10 名都是 tiny ℓ=11；準確率只差約 1.15 倍、時間差約 40 倍），時間上限和 remat 都不起作用；正式搜尋用「限制內準確率最高」
 - [x] 前緣 nas-p0（11 s）、nas-p2（23 s）、nas-p12（43 s）和對照 T-l11、rand1-S-l11 × 3 seed（`src.seeds`）：nas-p12 81.7 ± 0.2%，比 T-l11 高 4.7 ± 0.3（3 個 seed 都贏）；比隨機 rand1-S-l11 只高 1.2 ± 1.3（不顯著）；nas-p2 和隨機打平但快 7 s；nas-p0 對 T-l11 +0.8 ± 0.8（不顯著）（`REPORT-nas.md` §11，圖 c 加了 seed 範圍）
+- [ ] 完整測試集重算（精簡測試集同時用來挑模型和報告，會偏樂觀；`DATASET.md` §5）：Nano5 `sbatch scripts/nano5/seeds.sbatch --full-test --slda S`（5 個候選 × 3 seeds 全部重跑 + SLDA，約 1–2 小時），結果 `output/seeds/*-fulltest.json`；報告的最終數字改用這份
 - [ ] 固定 backbone 列舉對照組：small e320 / e384 × ℓ 10–12 等少數宏觀設定，看 NAS 的逐層微調實際貢獻多少
 - [ ] 前幾名（約 5 個）在樹莓派上用 cgroup 實測，並在 Nano5 跑 NICv2-391 的 3 個 seed
 - [ ] NAS 對照組：Remat-only（DeiT-S + remat）、Compressed-only、固定 backbone 列舉

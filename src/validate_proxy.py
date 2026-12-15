@@ -147,11 +147,14 @@ def save_full(g: Genome, cfg: LearnConfig, summary: dict, total_s: float, source
 
 
 def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print,
-             save: bool = True) -> dict:
+             save: bool = True, full_test: bool = False) -> dict:
     """
-    和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集。
-    注意：full/ 的快取檔名不含 seed，只放 seed 0；其他 seed 用 save=False，由呼叫的人自己存（src.seeds）。
+    和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集
+    （full_test=True 用完整測試集 44972 張）。
+    注意：full/ 的快取檔名不含 seed、也不分測試集，只放 seed 0 + 精簡測試集；其他情況用 save=False，
+    由呼叫的人自己存（src.seeds）。
     """
+    assert not (save and full_test), "full/ 的快取只放精簡測試集的結果"
     from export_subnet import export_genome
     from src.core50 import NICv2
 
@@ -161,7 +164,7 @@ def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int
     net.head.reset_parameters()
     learner = LatentReplay(net, g.cut, cfg, device, seed)
     sc = NICv2()
-    res = run_stream(learner, sc, sc.test(reduced=True), cfg, None, eval_every, log=lambda _: None)
+    res = run_stream(learner, sc, sc.test(reduced=not full_test), cfg, None, eval_every, log=lambda _: None)
     if save:
         save_full(g, cfg, res.summary, res.total_s)
     return {"summary": res.summary, "total_s": res.total_s}
