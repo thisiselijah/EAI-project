@@ -10,10 +10,12 @@ scripts/plot_proxy_vs_full.py (figs a–c).
   fig g  figures/learn_mode_ablation.svg   claim 4: old Learn mode (batch 128) vs new (batch 64 + FP16 buffer
                                            + no concat), 8 subnets
 
-Data (all on the reduced test set, 2249 images):
-  d, e: src.seeds, output/seeds_nano5/summary_20261215-034503.json (Nano5); SLDA-S: Mac, 1 run (REPORT §3)
-  f:    Nano5 job 524916 (official, 1 seed) + stage 2 (NAS front, seed 0); T_learn / memory from the Pi LUT
-  g:    Mac, 1 seed, output/cl/item12/ (REPORT §7)
+Data:
+  d, e: full test set (44,972 images), src.seeds --full-test --slda S, Nano5 job 531400
+        (output/seeds_nano5/summary_20261216-003148-fulltest.json); S-l6 / B-l6 reference lines: reduced test, 1 seed
+  f:    reduced test set (2,249 images): Nano5 job 524916 (official, 1 seed) + 3-seed means of the NAS front
+        (summary_20261215-034503.json), so the official lines and the NAS points use the same test set
+  g:    reduced test set, Mac, 1 seed, output/cl/item12/ (REPORT §7)
 
   python3 scripts/plot_exp_vs_ctrl.py          # writes the SVGs and PNGs (PNG via headless Chrome, 2x)
 """
@@ -31,7 +33,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BY_NAME = {r[0]: r for r in ROWS}
 
-SLDA_S = 78.9  # SLDA on the whole frozen official S, Mac, 1 run (REPORT §3)
+# full test set, seeds 0 / 1 / 2 (Nano5 job 531400)
+SEEDS_FULL = {
+    "nas-p0": (77.36, 76.03, 77.63), "nas-p2": (80.41, 80.26, 80.09), "nas-p12": (81.54, 81.55, 81.15),
+    "T-l11": (76.37, 76.69, 76.86), "rand1-S-l11": (80.65, 80.81, 79.10),
+}
+SLDA_S = 77.6  # SLDA on the whole frozen official S, full test set (deterministic, same for every seed)
 UPPER = [("S-l6", 84.3, "190 s, 1745 MiB"), ("B-l6", 86.0, "408 s, 2738 MiB")]  # unconstrained, 1 seed
 
 # fig g: (name, supernet, kind, final % batch 128, final % new Learn mode), Mac, 1 seed
@@ -145,8 +152,8 @@ FIG_D = [  # (name, label, supernet, kind, group)
 
 
 def fig_accuracy():
-    cv = Canvas(700, 430, 190, 128, 46, 88, 76, 87, 0, len(FIG_D))
-    out = cv.open() + cv.xgrid(range(76, 88, 1), label="Full NICv2-391 final accuracy (%), seeds 0 / 1 / 2")
+    cv = Canvas(700, 430, 190, 128, 46, 88, 75, 87, 0, len(FIG_D))
+    out = cv.open() + cv.xgrid(range(75, 88, 1), label="Final accuracy (%), full test set, seeds 0 / 1 / 2")
     row_y = {n: cv.t + 34 + i * 54 + (14 if g == "ctrl" else 0) for i, (n, _, _, _, g) in enumerate(FIG_D)}
     # group bands
     ys = [row_y[n] for n, *_ in FIG_D]
@@ -163,7 +170,7 @@ def fig_accuracy():
         out.append(text(x + 4, cv.t + 12, name, 11.5, INK, weight="600"))
         out.append(text(x + 4, cv.t + 26, f"{v:.1f}", 11, INK2))
     for name, label, sn, kind, _ in FIG_D:
-        y, xs = row_y[name], SEEDS[name]
+        y, xs = row_y[name], SEEDS_FULL[name]
         m = statistics.mean(xs)
         out.append(f'<line x1="{cv.sx(min(xs)):.1f}" y1="{y}" x2="{cv.sx(max(xs)):.1f}" y2="{y}" stroke="{COLOR[sn]}" '
                    f'stroke-width="2"/>')
@@ -189,7 +196,7 @@ FIG_E = [("nas-p12", "T-l11"), ("nas-p2", "T-l11"), ("nas-p0", "T-l11"), ("rand1
 def fig_paired():
     cv = Canvas(700, 450, 190, 120, 40, 88, -2, 6, 0, len(FIG_E))
     out = cv.open() + cv.xgrid(range(-2, 7), lambda v: f"{v:+d}" if v else "0",
-                               "Same-seed difference in final accuracy (pp), seeds 0 / 1 / 2")
+                               "Same-seed difference in final accuracy (pp), full test set, seeds 0 / 1 / 2")
     out.append(f'<line x1="{cv.sx(0):.1f}" y1="{cv.t}" x2="{cv.sx(0):.1f}" y2="{cv.h - cv.b}" stroke="{INK}" '
                f'stroke-width="1.5"/>')
     out.append(text(14, cv.t - 16, "vs official T-l11", 12.5, INK, weight="600"))
@@ -200,7 +207,7 @@ def fig_paired():
             out.append(f'<line x1="10" y1="{sep:.1f}" x2="{cv.w - cv.r}" y2="{sep:.1f}" stroke="{INK2}" '
                        f'stroke-dasharray="2 3"/>')
             out.append(text(14, sep + 15, "vs random rand1-S-l11", 12.5, INK, weight="600"))
-        d = [x - y0 for x, y0 in zip(SEEDS[a], SEEDS[b])]
+        d = [x - y0 for x, y0 in zip(SEEDS_FULL[a], SEEDS_FULL[b])]
         m, sd = statistics.mean(d), statistics.stdev(d)
         sn = BY_NAME[a][1]
         kind = "random" if a.startswith("rand") else "nas"
@@ -230,7 +237,7 @@ def feasible(r):
 def fig_fixed_backbone():
     cv = Canvas(740, 470, 64, 270, 30, 62, 5.5, 11.5, 74, 88)
     out = cv.open() + cv.xgrid([6, 7, 8, 9, 10, 11], label="Cut point ℓ (blocks 1..ℓ frozen)")
-    out += cv.ygrid(range(74, 89, 2), "Full NICv2-391 final accuracy (%)")
+    out += cv.ygrid(range(74, 89, 2), "Final accuracy (%), reduced test set")
     for sn in "BST":
         pts = [BY_NAME[f"{sn}-l{c}"] for c in (6, 9, 11)]
         path = " ".join(f"{'M' if i == 0 else 'L'}{cv.sx(c):.1f},{cv.sy(r[4]):.1f}"

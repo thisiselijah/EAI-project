@@ -29,7 +29,7 @@
 <text x="56.0" y="88.0" font-size="12" fill="#5c5c5c" text-anchor="end">86</text>
 <line x1="64" y1="30.0" x2="470" y2="30.0" stroke="#e6e6e6"/>
 <text x="56.0" y="34.0" font-size="12" fill="#5c5c5c" text-anchor="end">88</text>
-<text x="18.0" y="219.0" font-size="13.5" fill="#191919" text-anchor="middle" transform="rotate(-90 18 219.0)">Full NICv2-391 final accuracy (%)</text>
+<text x="18.0" y="219.0" font-size="13.5" fill="#191919" text-anchor="middle" transform="rotate(-90 18 219.0)">Final accuracy (%), reduced test set</text>
 <path d="M97.8,84.0 L300.8,119.1 L436.2,132.6" fill="none" stroke="#00b894" stroke-width="2"/>
 <circle cx="97.8" cy="84.0" r="5" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
 <circle cx="300.8" cy="119.1" r="5" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
