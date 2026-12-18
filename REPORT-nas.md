@@ -11,7 +11,7 @@
 | 項目 | 設定 |
 |---|---|
 | 開發和實驗 | Mac M1、8 GB、macOS，PyTorch 2.7.1（MPS） |
-| 正式實驗 | 國網中心晶創25（Nano5），H100，Slurm（§8） |
+| 正式實驗 | 國網中心晶創25（Nano5），H100 |
 | 時間和記憶體 | 只在樹莓派 4 上量（`REPORT.md`） |
 | 資料 | CORe50 128×128；NICv2-391 run0：第 0 批約 3000 張（10 個物件），第 1–390 批每批約 300 張（一個物件在一個 session 的連續影格，其中 40 批帶來新物件）；測試集是 session 3、7、10 |
 
@@ -62,7 +62,7 @@
 - **replay 有效**：naive 幾乎全忘。
 - **S 的切層越前面越好**（ℓ6 比 SLDA 高約 7 個百分點）；T 的三個 ℓ 只差 1.3 個百分點，多訓練幾層幫助不大。
 - 都只有 1 個 seed；「比 SLDA 的差距 > 2σ」要 3 個 seed 才能確認。
-- 這張表是**論點 4（持續學習方法）的消融**：實驗組 latent replay，對照組 SLDA、naive（§12）。這裡的 78.9% 是 Mac、精簡測試集；圖 d 的參考線用 Nano5 完整測試集的 77.6%（§11「完整測試集重算」）。
+- 這張表是**論點 4（持續學習方法）的消融**：實驗組 latent replay，對照組 SLDA、naive（§10）。這裡的 78.9% 是 Mac、精簡測試集；圖 d 的參考線用 Nano5 完整測試集的 77.6%（§9「完整測試集重算」）。
 
 ### lr 重跑（2026-12-11，Nano5）
 
@@ -79,7 +79,6 @@
 - **lr 0.03 太大**：ℓ = 6（可訓練的層最多）掉到 75.0%、forgetting 13.3（0.01 是 10.6）。修正前「0.03 比較好」的結論是 MPS bug 造成的。
 - **Nano5 和 Mac 一致**：lr 0.01 的三個點和 Mac 上 §7 的結果差不到 0.6 個百分點（S-l6 84.9 → 84.3、S-l9 82.7 → 83.1、S-l11 80.3 → 80.4）。
 - lr 沒變，所以代理不用重驗（§7 的 τ 0.79 仍然適用）。
-- 原始輸出：Nano5 `logs/item13/`（每 30 批的準確率和最後結果）。
 
 ## 4. 代理準確率的設計
 
@@ -92,10 +91,7 @@ NAS 要比較幾百個候選，完整實驗太慢（Mac 上 4–48 分／個）�
 | 分數 | 第 5、10、15、20 批後評估「看過的物件」，取平均 |
 | 加速 | 凍結段的 latent 依（supernet、embed、前 ℓ 層設定）快取成 FP16，前綴相同的候選接著算；結果寫 `output/proxy/results.jsonl` 跨次重用 |
 
-遇到的問題：
-- **只取前 20 批**：只看得到 11 個物件，候選之間只差約 2 個百分點 → 改成平均取樣，看到 24 個物件。
-- **評估整個測試集太慢** → 只預測看過的物件。
-- **FP16 快取的檢查**：latent 有很大的值，絕對誤差檢查會失敗 → 改用相對誤差（3.4e-4）。
+- **平均取樣，不取前 20 批**：前 20 批只看得到 11 個物件，候選之間只差約 2 個百分點；平均取樣看到 24 個物件。
 
 ## 5. 驗證代理
 
@@ -134,7 +130,6 @@ NAS 要比較幾百個候選，完整實驗太慢（Mac 上 4–48 分／個）�
 - **排錯最多的是 B-l9**：代理排第 5、完整第 2。代理分數比 B-l11 低（65.9 對 66.9），完整反而比較高（84.7 對 84.2）；代理可能低估了切得前面的大網路在長時間訓練後的提升。其他排錯的候選完整實驗差距都在 1 個百分點內，1 個 seed 分不出來。
 - **Mac 和 Nano5 大致一致**：代理分數多數差 < 0.5 個百分點；T-l6 / T-l9 的代理低 2–3 個百分點，完整實驗 T-l9 在 Mac 78.2%、Nano5 76.7%。1 個 seed 加上換硬體可能差到 1.5 個百分點，最終驗證要 3 個 seed。
 - **B 準確率最高，但放不進 1 GB**：B-l11（84.2%）也比 S-l9（83.1%）好。照記憶體公式，B-l11 不做 checkpoint 要 1443 MiB。凍結層權重和 buffer 改 INT8 約省 175 MiB，加上 checkpoint 可能接近 1 GB（估算，未驗證；INT8 是 stretch goal）。
-- 時間（H100）：代理每個 2–13 s；完整實驗 T、S、B 都 0–3 分，11 個共 13 分（約 0.22 GPU 小時）。
 
 ### 代理設定的比較（2026-12-11，Nano5 job 525285）
 
@@ -160,10 +155,7 @@ NAS 要比較幾百個候選，完整實驗太慢（Mac 上 4–48 分／個）�
 
 整個 process 的峰值 = runtime + 凍結段權重 + 可訓練段 ×3（參數、梯度、momentum）+ buffer + Learn mode 資料 + 訓練步峰值 + glibc fragmentation（`utils/memory.py`）。
 
-遇到的問題：
-- **saved-tensor hook 把 Linear 的權重也算成 activation** → 量測時排除參數，MLP 係數修正後正好是 2（fc1 和 GELU 的輸出）。
-- **checkpoint 的峰值**：舊公式把「forward 結束」和「重算」兩個峰值相加（ℓ=9、k=1 算出 916 MiB，樹莓派實測 743 MiB）→ 取最大值（782 MiB）。
-- **macOS 量不到配置**：profiler 只看得到釋放 → 改用 `malloc_zone_statistics`，和樹莓派的 mallinfo2 只差 +1.5–2.2%，訓練步峰值可以在 Mac 上驗證。
+公式的係數和峰值算法都用樹莓派實測校正過（checkpoint 的兩個峰值取最大值、不相加；Mac 上用 `malloc_zone_statistics` 量配置，和樹莓派的 mallinfo2 差 +1.5–2.2%）。
 
 | 驗證 | 結果 |
 |---|---|
@@ -195,70 +187,32 @@ NAS 要比較幾百個候選，完整實驗太慢（Mac 上 4–48 分／個）�
 | S-l11 | 79.6% | 80.3% | 50.8% | 51.9% | 11 分 → 12.6 分 |
 | S-l9 | 82.2% | 82.7% | 52.6% | 53.5% | 31 分 → 21.5 分 |
 
-- **準確率沒有變差**：final 差 −0.4 到 +0.7 個百分點，在 1 個 seed 的雜訊內；avg 三個都高 0.7–1.1 個百分點（步數變多，前期學得比較快）。下面 8 個候選的比較畫成圖 g（論點 4 的消融，§12）。
-- Mac 上的時間有快有慢（S-l9 變快，可能是記憶體壓力變小、比較少換頁），不能代表樹莓派；樹莓派上的 $T_{learn}$ 要用 `REPORT.md` §10 的查找表（batch 64 的每步時間約一半、步數兩倍）。
-- **決定（2026-12-10）：batch 64 + buffer FP16 + 不合併設為新的 Learn mode 預設**（`src/cl.py` 的 `LearnConfig`、`utils/memory.py` 的 `MemoryModel`、`src/nas.py` 的 `AnalyticCost` / `LearnMode`）。舊做法用 `--batch 128 --no-buffer-fp16 --concat`。
-  - 第 6–9 項的結果和 `REPORT.md` 的樹莓派實測是舊設定；`--pi-check` / `fit_fragmentation` 用 `legacy_model()` 對照那些點，`--calibrate` 量新設定。
-  - 完整實驗結果依設定分開存：舊設定沿用 `output/proxy/full/<hash>.json`，新設定是 `<hash>-b64-fp16-nc.json`；代理快取的鍵也包含設定，舊結果不會混用。
+- **準確率沒有變差**：final 差 −0.4 到 +0.7 個百分點，在 1 個 seed 的雜訊內；avg 三個都高 0.7–1.1 個百分點（步數變多，前期學得比較快）。下面 8 個候選的比較畫成圖 g（論點 4 的消融，§10）。
+- **決定（2026-12-10）：batch 64 + buffer FP16 + 不合併設為新的 Learn mode 預設**，NAS 和之後所有實驗都用這個設定。
   - 代理用新設定在 Mac 重驗 8 個候選：τ-b 0.79、ρ 0.90，比 batch 128 好（之後被 §5 的 Nano5 重驗取代）。8 個候選的完整 final 平均 −0.35 個百分點，只有 T-l6 掉超過 1 個百分點（77.8 → 75.5%）。
 
 **圖 g：Learn mode 消融**（舊：batch 128、buffer FP32、合併；新：batch 64、buffer FP16、不合併。8 個候選、1 個 seed、Mac）。平均 −0.35 個百分點，只有 T-l6 差超過 1 個百分點（−2.3）。
 
 ![Learn mode 消融](figures/learn_mode_ablation.png)
 
-## 8. 國網中心 Nano5
-
-- 計畫 `ACD115221`（含晶創25、26）；登入節點 `nano5.nchc.org.tw`，資料傳輸 port 2222；partition 用 `normal`（H100，48 h），試跑用 `dev`（2 h）。
-- 腳本：`scripts/nano5/setup.sh`（登入節點建環境、下載 CORe50 和 supernet 權重）、`common.sh`（job 共用：CORe50 解壓到節點本機磁碟，`CORE50_ROOT` 指過去；檢查 CUDA）、`validate_proxy.sbatch`（代理驗證；`--from-nas` / `--nas-top` 把 NAS 結果加進候選）、`lr_sweep.sbatch`（lr 重跑，一張 GPU 同時跑 3 個實驗）、`proxy_sweep.sbatch`（代理設定比較）、`seeds.sbatch`（3 seeds、完整測試集）、`nas.sbatch`（NAS；參數直接傳給 `src.nas`，結尾印出 `--out-dir` 的結果位置）。
-- 常用步驟：
-
-| 步驟 | 在哪裡 | 指令 |
-|---|---|---|
-| 登入 | Mac | `ssh -o ServerAliveInterval=60 <主機帳號>@nano5.nchc.org.tw`（密碼 + OTP） |
-| 更新 | Nano5 | `cd ~/EAI-project && git pull`（第一次先 `bash scripts/nano5/setup.sh`；CORe50 從 Mac 用 `sftp -P 2222` 的 `reput` 上傳） |
-| 送出 | Nano5 | `mkdir -p logs && DATA_DIR=data/core50 sbatch scripts/nano5/<validate_proxy / lr_sweep / proxy_sweep / nas / seeds>.sbatch [參數]` |
-| 狀態 | Nano5 | `squeue -u $USER`（看一次就好；空了就是跑完）；`sacct -j <jobid>` 看 `COMPLETED` / `FAILED` |
-| 輸出 | Nano5 | `tail -n 30 logs/<job 名稱>-<jobid>.out` |
-| 傳回 | Mac | `scp -r -P 2222 <主機帳號>@nano5.nchc.org.tw:EAI-project/output/<資料夾> output/` |
-
-- 遇到的問題：
-  - 帳號要用 iService「主機帳號資訊」裡的主機帳號，不是 email；打錯太多次 IP 會被暫時擋（`Connection refused`）。
-  - 規定：不能在登入節點跑計算、不能用 `watch` 或迴圈查 `squeue`。
-  - **CORe50 從義大利的伺服器下載只有約 95 KB/s**（5.6 GB 要 17 小時）。改從 Mac 經資料傳輸節點（port 2222，只接受 sftp）上傳，用 `reput` 斷線後續傳；用手機熱點時連線曾卡死（連線還在但不送資料），加 `-o ServerAliveInterval=30` 會自動斷開。
-  - `setup.sh` 原本沒初始化 Cream 子模組（`utils/subnet_split.py` 需要），已補上。
-  - `sbatch` 要在專案根目錄送，`logs/` 要先存在（`--output` 是相對路徑）。`wallet` 指令會印亂碼，餘額改到 iService 網站看。
-- **實測（2026-12-11，H100，3 個實驗共用一張 GPU、各 4 執行緒）**：完整實驗 S-l6 6.0 分、S-l9 3.7 分、S-l11 2.1 分（Mac 上 S-l6 約 32 分），每批 Learn 0.87 / 0.53 / 0.29 s；CORe50 解壓到節點本機 38 秒；沒有排隊。lr 重跑的 9 個實驗共約 15 分、約 0.25 GPU 小時。代理驗證（一次跑一個）：代理 2–13 s／個，完整實驗 B 1–3 分，11 個候選共 13 分。
-  - **節點的 `/tmp` 清理會刪掉解壓的 CORe50**：`unzip` 保留 zip 裡 2017 年的檔案時間，每小時的清理把它們當成舊檔，job 524885 在 03:01 讀到一半 `FileNotFoundError`。改成 `unzip -DD`（檔案時間設成現在）後正常。
-
-## 9. remat：checkpoint 和 Rockmate
+## 8. remat：checkpoint 和 Rockmate
 
 - **記憶體估計**：搜尋時用 `torch.utils.checkpoint`（以 block 為單位）的公式（§6），不替每個候選解 ILP。
 - **時間估計**：`src/nas.py --remat-time rockmate` 用樹莓派上 Rockmate 的實測倍率（ℓ6 ×1.315、ℓ9 ×1.229，其他 ℓ 線性內插）；官方 S-l6 / S-l9 估 249 / 141 s，實測 251 / 137 s（checkpoint 估計低估 10–15%）。60 s 那輪用的是 checkpoint，結果不受影響（60 s 內不需要 remat）。
 - Rockmate 的 CPU 移植、在 1 GiB cgroup 下的實測見 `REPORT.md`（teenSpirit）。
 
-## 10. 其他小問題
-
-| 問題 | 處理 |
-|---|---|
-| 分類頭初始化沒受 `--seed` 控制（head 在建 supernet 時產生） | 建 supernet 前就設 seed |
-| `subnet_split --bench` 會訓練到要存檔的 plastic | 改成在複本上訓練 |
-| CORe50 標籤是 50 個物件，不是 10 個大類 | 照 50 類 |
-| 官方 AutoFormer-T 有幾層 mlp ratio 是 3.0，不在 tiny 的搜尋空間 | 只放初始族群，子代要符合搜尋空間 |
-| `python` 不在 PATH | 一律 `uv run python` |
-| 平行跑的實驗在同一秒結束，結果 JSON 檔名（只到秒）相同而互相覆蓋（lr 重跑的 9 個只剩 4 個） | 檔名加上 ℓ、lr、seed 和 pid（`<時間>_replay-l6-lr0.01-s0-<pid>.json`）；數字從 log 補回 |
-
-## 11. NAS 搜尋
+## 9. NAS 搜尋
 
 圖（英文，論文用；都在 `figures/`，SVG + PNG）：
 
 | 圖 | 檔案 | 內容 | 在哪一節 | 重畫 |
 |---|---|---|---|---|
 | a | `proxy_validation` | 代理 vs 完整，11 個驗證候選 | §5 | `scripts/plot_proxy_vs_full.py` |
-| b | `proxy_selection_bias` | 18 個 NAS 選出的候選落在擬合線下方 | §11 第二階段 | 同上 |
-| c | `nas_accuracy_vs_time` | 完整準確率 vs 樹莓派 T_learn，60 s 上限和 NAS 前緣 | §11 第二階段 | 同上 |
-| d | `exp_vs_ctrl_accuracy` | 論點 1：NAS vs 官方 / 隨機子網路，3 個 seed，完整測試集 | §11 完整測試集重算 | `scripts/plot_exp_vs_ctrl.py` |
-| e | `exp_vs_ctrl_paired` | 論點 1：同 seed 相減的差距，完整測試集 | §11 完整測試集重算 | 同上 |
-| f | `fixed_backbone_vs_nas` | 論點 2：固定 backbone（官方 × ℓ）vs 聯合搜尋，精簡測試集 | §11 固定 backbone | 同上 |
+| b | `proxy_selection_bias` | 18 個 NAS 選出的候選落在擬合線下方 | §9 第二階段 | 同上 |
+| c | `nas_accuracy_vs_time` | 完整準確率 vs 樹莓派 T_learn，60 s 上限和 NAS 前緣 | §9 第二階段 | 同上 |
+| d | `exp_vs_ctrl_accuracy` | 論點 1：NAS vs 官方 / 隨機子網路，3 個 seed，完整測試集 | §9 完整測試集重算 | `scripts/plot_exp_vs_ctrl.py` |
+| e | `exp_vs_ctrl_paired` | 論點 1：同 seed 相減的差距，完整測試集 | §9 完整測試集重算 | 同上 |
+| f | `fixed_backbone_vs_nas` | 論點 2：固定 backbone（官方 × ℓ）vs 聯合搜尋，精簡測試集 | §9 固定 backbone | 同上 |
 | g | `learn_mode_ablation` | 論點 4：Learn mode 舊設定 vs 新設定 | §7 | 同上 |
 
 ### 試跑（2026-12-12，Nano5 job 526072）
@@ -403,20 +357,20 @@ S-l11 要 60.3 s（剛好超過）；S-l6 / S-l9 和所有 B 都超過時間，�
 
 - **代理最高，但還不能說贏過 Remat-only**：代理對 NAS 選出的候選會高估（圖 b）。官方 S-l6 代理 71.3 → 完整 84.3（+13），nas-p12-l10 代理 73.9 → 完整 81.9（+8）。要跑第二階段（前緣和前幾名的完整實驗）和 3 seeds，再和 S-l6 + Rockmate 比。
 
-## 12. 實驗組與對照組總覽
+## 10. 實驗組與對照組總覽
 
 每個論點一組實驗組和對照組，兩組只差一個因素。論點 1 是完整測試集（44,972 張，3 個 seed）；其他還是精簡測試集（`DATASET.md` §7）。✅ 有結果、🔄 進行中、⏳ 還沒做。
 
 | 論點 | 實驗組 | 對照組 | 結果 | 圖 / 節 | 狀態 |
 |---|---|---|---|---|---|
-| 1. NAS 比固定的官方子網路好（60 s、1 GiB） | nas-p12-l10（nas-p2-l11、p0-l11） | 官方 T-l11 | **+4.8 ± 0.4 pp**（3/3 seed，p = 0.003） | 圖 d、e，§11 | ✅ 完整測試集 |
+| 1. NAS 比固定的官方子網路好（60 s、1 GiB） | nas-p12-l10（nas-p2-l11、p0-l11） | 官方 T-l11 | **+4.8 ± 0.4 pp**（3/3 seed，p = 0.003） | 圖 d、e，§9 | ✅ 完整測試集 |
 | 〃 搜尋本身有沒有用 | nas-p12-l10 | 隨機 rand1-S-l11 | +1.2 ± 0.7 pp（3/3 seed，p = 0.10） | 圖 d、e | ✅ 完整測試集；⏳ 多抽幾個隨機 |
-| 〃 下限：不在裝置上訓練 | nas-p12-l10 | SLDA-S（77.6%） | **+3.8 ± 0.2 pp**（3/3 seed） | 圖 d，§11 | ✅ 完整測試集 |
+| 〃 下限：不在裝置上訓練 | nas-p12-l10 | SLDA-S（77.6%） | **+3.8 ± 0.2 pp**（3/3 seed） | 圖 d，§9 | ✅ 完整測試集 |
 | 〃 下限：會遺忘 | latent replay | naive fine-tune | 12.5%（修正前，舊 Learn mode） | §3 | ⏳ 新設定 3 seeds |
 | 〃 上限：不受限 | — | S-l6 84.3%、B-l6 86.0% | 限制的代價約 2.6–4.3 pp | 圖 d | ✅ 1 seed |
-| 2. ℓ 放進搜尋比較好 | 聯合 NAS | 固定 backbone 列舉（官方 × ℓ 6 / 9 / 11） | +4.6 pp（對 T-l11） | 圖 f，§11 | ✅ 部分；⏳ ℓ 7–12 |
+| 2. ℓ 放進搜尋比較好 | 聯合 NAS | 固定 backbone 列舉（官方 × ℓ 6 / 9 / 11） | +4.6 pp（對 T-l11） | 圖 f，§9 | ✅ 部分；⏳ ℓ 7–12 |
 | 〃 | 〃 | 固定 ℓ 的 NAS | — | — | ⏳ |
-| 3. remat 讓更準的模型放進 1 GB（5 min） | NAS + remat（S e320、14 層、ℓ6，代理 76.4%） | Remat-only：S-l6 / S-l9 + Rockmate（84.3 / 83.1%，Pi 實測 251 / 137 s） | 待第二階段 | §11，`REPORT.md` | 🔄 NAS 跑完；⏳ 第二階段、3 seeds |
+| 3. remat 讓更準的模型放進 1 GB（5 min） | NAS + remat（S e320、14 層、ℓ6，代理 76.4%） | Remat-only：S-l6 / S-l9 + Rockmate（84.3 / 83.1%，Pi 實測 251 / 137 s） | 待第二階段 | §9，`REPORT.md` | 🔄 NAS 跑完；⏳ 第二階段、3 seeds |
 | 〃 | 〃 | Compressed-only（NAS 不准 remat） | — | — | ⏳ `src.nas` 要加選項 |
 | 4. Learn mode 的選擇合理（消融） | batch 64 + FP16 + 不合併 | batch 128 + FP32 + 合併 | −0.35 pp（8 個候選平均） | 圖 g，§7 | ✅ |
 | 〃 | lr 0.01 | lr 0.003、0.03 | 3 個 ℓ 平均最好 | §3 | ✅ |
@@ -428,7 +382,7 @@ S-l11 要 60.3 s（剛好超過）；S-l6 / S-l9 和所有 B 都超過時間，�
 - **只有 small 贏 SLDA**：tiny（nas-p0-l11、T-l11）在 60 s 內輸給凍結的 S + SLDA（77.6%），所以 NAS 選到 small 是關鍵。
 - **論點 3 有實驗組了，還沒有完整結果**：5 分鐘 NAS 選出 S e320、14 層、ℓ6 + Rockmate（代理 76.4%），要跑第二階段才能和 Remat-only 的 84.3% 比。
 
-## 13. 結論與後續
+## 11. 結論與後續
 
 - **NAS 找得到比官方子網路好的解**：60 s、1 GiB 內找到 small e320 ℓ=10（nas-p12-l10），**完整測試集 81.4 ± 0.2%**（3 個 seed），比限制內最好的官方 T-l11 高 **4.8 ± 0.4 個百分點**（3 個 seed 都贏，p = 0.003），比 SLDA-S 高 3.8；比隨機的 small 只高 1.2 ± 0.7（p = 0.10），主要提升來自選對 supernet、embed 和切點。
 - **完整測試集和精簡測試集一致**：所有數字降 0.1–0.7 個百分點，排名只在雜訊內互換，不用另切驗證集。

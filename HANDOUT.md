@@ -410,7 +410,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 - **60 s 下 remat 沒有發揮作用**：能在 60 s 學完的模型，可訓練段本來就小，記憶體自然放得下。
 - **5 min 下 remat 是關鍵**：沒有 remat，S-l6 / S-l9 都放不進 1 GB；有 remat 可以多約 2.6 個百分點。這正是提案的核心論點「淺的 ℓ 比較準，但要 remat 才放得進」。
 - **報告的敘事**：60 s（互動式）為主結果和 demo；5 min（背景學習，提案設定）展示 remat 的價值。
-- **5 min 的 NAS（2026-12-16，Nano5 job 531241；細節見 `REPORT-nas.md` §11）**：上限 300 s、預算 950 MiB（公式最多低估 7.9%），remat 時間用樹莓派上 Rockmate 的實測倍率。
+- **5 min 的 NAS（2026-12-16，Nano5 job 531241；細節見 `REPORT-nas.md` §9）**：上限 300 s、預算 950 MiB（公式最多低估 7.9%），remat 時間用樹莓派上 Rockmate 的實測倍率。
   - **時間不再是限制，記憶體才是**：1,638 個候選 0 個超時；可行的 93% 要靠 Rockmate 才放得進。
   - 選出 **small、embed 320、14 層、ℓ = 6、Rockmate 重算 6 個 block**：代理 76.4%（最高），估計 218 s、912 MiB。
   - 代理會高估 NAS 選出的候選，還不能說贏過 Remat-only（S-l6 + Rockmate 84.3%）；要跑第二階段和 3 seeds。
