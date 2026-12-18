@@ -68,11 +68,26 @@ def genome_from_dict(d: dict) -> Genome:
                   heads=tuple(c["num_heads"]), cut=d["cut"])
 
 
-def nas_candidates(path: str) -> List[Tuple[str, Genome]]:
-    """NAS 結果的 Pareto 前緣（已依 T_train 排序）→ (nas-p0, genome), (nas-p1, genome), …"""
+def nas_candidates(path: str, top: int = 0) -> List[Tuple[str, Genome]]:
+    """
+    NAS 結果 → 候選：Pareto 前緣（依 T_train 排序）叫 nas-p0、nas-p1…；
+    top > 0 再加上 fitness 前 top 名的可行候選（nas-t0、nas-t1…，已在 Pareto 前緣的不重複）。
+    第二階段用：代理從上千個裡挑最高分會有選擇偏差，前幾名要用完整實驗重排。
+    """
     with open(path) as f:
-        front = json.load(f)["pareto"]
-    return [(f"nas-p{i}", genome_from_dict(e["genome"])) for i, e in enumerate(front)]
+        d = json.load(f)
+    out = [(f"nas-p{i}", genome_from_dict(e["genome"])) for i, e in enumerate(d["pareto"])]
+    seen = {g for _, g in out}
+    n_top = 0
+    for e in sorted((e for e in d["evaluated"] if e.get("feasible")), key=lambda e: -e["fitness"]):
+        if n_top >= top:
+            break
+        g = genome_from_dict(e["genome"])
+        if g not in seen:
+            out.append((f"nas-t{n_top}", g))
+            seen.add(g)
+            n_top += 1
+    return out
 
 
 def gkey(g: Genome) -> str:
@@ -131,8 +146,15 @@ def save_full(g: Genome, cfg: LearnConfig, summary: dict, total_s: float, source
                    "total_s": total_s, "source": source, "train_fix": TRAIN_FIX}, f, ensure_ascii=False, indent=1)
 
 
-def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print) -> dict:
-    """和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集"""
+def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int = 30, log=print,
+             save: bool = True, full_test: bool = False) -> dict:
+    """
+    和 src.cl 的 CLI 相同：head 由 seed 重新初始化、latent replay、NICv2-391 run0、精簡測試集
+    （full_test=True 用完整測試集 44972 張）。
+    注意：full/ 的快取檔名不含 seed、也不分測試集，只放 seed 0 + 精簡測試集；其他情況用 save=False，
+    由呼叫的人自己存（src.seeds）。
+    """
+    assert not (save and full_test), "full/ 的快取只放精簡測試集的結果"
     from export_subnet import export_genome
     from src.core50 import NICv2
 
@@ -142,8 +164,9 @@ def run_full(g: Genome, cfg: LearnConfig, device, seed: int = 0, eval_every: int
     net.head.reset_parameters()
     learner = LatentReplay(net, g.cut, cfg, device, seed)
     sc = NICv2()
-    res = run_stream(learner, sc, sc.test(reduced=True), cfg, None, eval_every, log=lambda _: None)
-    save_full(g, cfg, res.summary, res.total_s)
+    res = run_stream(learner, sc, sc.test(reduced=not full_test), cfg, None, eval_every, log=lambda _: None)
+    if save:
+        save_full(g, cfg, res.summary, res.total_s)
     return {"summary": res.summary, "total_s": res.total_s}
 
 
@@ -237,6 +260,8 @@ def main():
     ap.add_argument("--random", type=int, default=2, help="除了官方 9 個以外再加幾個隨機 genome")
     ap.add_argument("--only", nargs="+", help="只處理這些候選名稱（例如 T-l9 rand0-T-l11）")
     ap.add_argument("--from-nas", help="src.nas 的結果 JSON：把它的 Pareto 前緣加進候選（名稱 nas-p0、nas-p1…，依 T_train 由小到大）")
+    ap.add_argument("--nas-top", type=int, default=0,
+                    help="和 --from-nas 一起用：再加上 fitness 前 N 名（nas-t0…），用完整實驗重排")
     ap.add_argument("--proxy-batches", type=int, default=20)
     ap.add_argument("--proxy-init-keep", type=float, default=0.25, help="代理第 0 批留多少影格（完整實驗是 1.0）")
     ap.add_argument("--proxy-seeds", type=int, nargs="+",
@@ -249,7 +274,7 @@ def main():
 
     cands = candidates(a.random, a.seed)
     if a.from_nas:
-        cands += nas_candidates(a.from_nas)
+        cands += nas_candidates(a.from_nas, a.nas_top)
     if a.only:
         cands = [c for c in cands if c[0] in a.only]
     learn = LearnConfig()
@@ -298,6 +323,8 @@ def main():
         r["proxy_seeds"] = [p["proxy"] for p in ps] if ok else None
         r["proxy_s"] = sum(p.get("total_s", 0) for p in ps) if ok else None
 
+    if a.seed != 0 and a.stage in ("all", "full", "report"):
+        sys.exit("完整實驗的快取（output/proxy/full/）只放 seed 0，--seed 不是 0 會讀錯或蓋掉；多個 seed 請用 src.seeds")
     device = pick_device(a.device)
     for r in rows:
         g = r["genome"]

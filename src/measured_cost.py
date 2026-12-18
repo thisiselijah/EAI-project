@@ -14,7 +14,7 @@ measured_cost.py：論文式的成本模型：每個候選都在目標裝置上�
   ev = Evaluator(MeasuredCost(), accuracy, budget_bytes=1 * GiB)
 
 用途：
-  - 驗收查表版成本模型：同一批子網路用兩種方式算，報告誤差和 Kendall τ（REPORT.md §9）。
+  - 驗收查表版成本模型：同一批子網路用兩種方式算，報告誤差和 Kendall τ（REPORT.md §8）。
   - 最終候選（Pareto 前緣上的前幾名）一律用這個量，報告用實測值。
   - 樹莓派上每個候選要幾分鐘（需要 remat 時再加 Rockmate 建構和求解），
     不適合搜尋時評估上千個候選；搜尋用 AnalyticCost。
@@ -43,7 +43,7 @@ def step_budget(g: Genome, total_bytes: int, memory=None, reserve_bytes: int = 0
       total = 其他 + reserve + 峰值 + frag_a + frag_b × 峰值
       →  峰值 = (total − 其他 − reserve − frag_a) / (1 + frag_b)
     reserve_bytes：記憶體公式沒算到的常駐記憶體，主要是 Rockmate 載入後的計算圖和排程
-    （Python 物件，AutoFormer-S ℓ=9 約 62 MiB、ℓ=6 約 76–90 MiB；REPORT.md §8）。
+    （Python 物件，AutoFormer-S ℓ=9 約 62 MiB、ℓ=6 約 76–90 MiB；REPORT.md §3）。
     回傳負值或很小的值代表不做 remat 以外的事就放不下。
     """
     if memory is None:
