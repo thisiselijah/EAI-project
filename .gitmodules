@@ -4,3 +4,6 @@
 [submodule "Cream"]
 	path = Cream
 	url = https://github.com/microsoft/Cream.git
+[submodule "EAI-demo"]
+	path = EAI-demo
+	url = https://github.com/thisiselijah/EAI-demo.git
