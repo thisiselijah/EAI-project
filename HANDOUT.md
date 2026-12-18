@@ -2,7 +2,7 @@
 
 整理日期：2026-12-18。這份講義把目前的實驗方法、數據、選擇設定的理由和待辦整理在一起，給組員開會、寫報告和做簡報用。細節表格和原始紀錄見：
 
-- `REPORT-nas.md`：NAS、持續學習、代理準確率（brain）
+- `REPORT-nas.md`：精簡的實驗報告，設定、最終數字、圖和結論（brain）
 - `REPORT.md`：樹莓派量測、Rockmate（teenSpirit）
 - `DATASET.md`：CORe50 / NICv2-391 的訓練和測試切法、每個實驗用哪份測試集
 - `README.md`：安裝、下載資料和權重、指令
@@ -17,7 +17,7 @@
 
 | 模型 | 學一個新物件 | 記憶體 | 最終準確率 |
 |---|---|---|---|
-| **nas-p12-l10**（NAS，demo 用） | 43 s | 785 MiB | **81.4 ± 0.2%** |
+| **nas-p12-l10**（NAS，demo 用） | 43 s | 776 MiB | **81.4 ± 0.2%** |
 | 官方 AutoFormer-T（ℓ=11，限制內最好的官方） | 20 s | 590 MiB | 76.6 ± 0.2% |
 | SLDA-S（不在裝置上訓練） | — | — | 77.6% |
 
@@ -173,7 +173,7 @@ AutoFormer supernet                        CORe50 串流（20 fps，NICv2 順序
 
 ### 4.5 學習率
 
-- Nano5 上 S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03（1 個 seed，表格見 `REPORT-nas.md` §3）。
+- Nano5 上 S × ℓ 6 / 9 / 11 × lr 0.003 / 0.01 / 0.03（1 個 seed，見 `REPORT-nas.md` §7）。
 - **決定 lr = 0.01**：三個 ℓ 平均最好（final 82.6%）；其他 lr 只在個別 ℓ 贏不到 1 個百分點。lr 0.03 太大，ℓ=6 掉到 75.0%。
 - **NAS 不搜 lr**：固定 0.01，讓搜尋只專注在架構。
 
@@ -292,12 +292,12 @@ AutoFormer supernet                        CORe50 串流（20 fps，NICv2 順序
 - **4 個評估點取平均**：同時反映學得快和忘得少，也比只看一點穩定。
 - **加速**：凍結段的 latent 依「supernet、embed、前 ℓ 層設定」快取，前綴相同的候選接著算；算過的 genome 結果寫進 `results.jsonl` 重用。
 
-**驗證**（11 個候選：官方 T / S / B × ℓ 6 / 9 / 11 + 2 個隨機，Nano5；表格見 `REPORT-nas.md` §5）：
+**驗證**（11 個候選：官方 T / S / B × ℓ 6 / 9 / 11 + 2 個隨機，Nano5；見 `REPORT-nas.md` §4）：
 
 - **Kendall τ = 0.75**（55 對約 87% 排對）、對 avg τ = 0.93、Spearman ρ = 0.90、top-3 重疊 2/3。
 - 最好（B-l6）和最差（T-l6）都排對；排錯的多半是完整實驗差距 < 1 個百分點的候選。
 
-![代理驗證](figures/proxy_validation.png)
+> 代理驗證：`proxy_validation.png`（Google Drive `EAI/EAI_figures`）
 
 **代理設定**：比較了 7 種（多 seed、第 0 批 100%、30 / 40 批…），都沒有比較好，維持最便宜的「20 批、第 0 批 25%、1 個 seed」。代理最大的雜訊來源是「抽到哪幾批」，seed 消不掉。**代理拿來篩掉明顯差的、排出大致順序；前幾名一定要用完整實驗確認。**
 
@@ -309,7 +309,7 @@ AutoFormer supernet                        CORe50 串流（20 fps，NICv2 順序
 - **原因（winner's curse）**：從上千個候選裡挑代理分數最高的，一定會挑到「代理剛好偏高」的。
 - **對策：兩階段**。代理只負責篩選出 Pareto 前緣，第二階段再用完整實驗重排。這也是一般 NAS 的常見做法（搜到的前幾名重新完整評估）。
 
-![選擇偏差](figures/proxy_selection_bias.png)
+> 選擇偏差：`proxy_selection_bias.png`（Google Drive `EAI/EAI_figures`）
 
 ### 6.6 試跑和正式搜尋
 
@@ -345,7 +345,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 - 代理分數差 4 個百分點的 small e320 ℓ=10 候選（70.8–75.1%），完整實驗只差約 1 個百分點：**代理在 NAS 候選之間分不出好壞**，第二階段是必要的。
 - 不受限的模型：S-l6 84.3%（190 s）、B-l6 86.0%（408 s、2.7 GB）。**60 s / 1 GB 的代價約 2.4–4 個百分點。**
 
-![準確率 vs 樹莓派時間](figures/nas_accuracy_vs_time.png)
+> 準確率 vs 樹莓派時間：`nas_accuracy_vs_time.png`（Google Drive `EAI/EAI_figures`）
 
 ### 6.8 3 個 seed 確認（完整測試集）
 
@@ -410,7 +410,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 - **60 s 下 remat 沒有發揮作用**：能在 60 s 學完的模型，可訓練段本來就小，記憶體自然放得下。
 - **5 min 下 remat 是關鍵**：沒有 remat，S-l6 / S-l9 都放不進 1 GB；有 remat 可以多約 2.6 個百分點。這正是提案的核心論點「淺的 ℓ 比較準，但要 remat 才放得進」。
 - **報告的敘事**：60 s（互動式）為主結果和 demo；5 min（背景學習，提案設定）展示 remat 的價值。
-- **5 min 的 NAS（2026-12-16，Nano5 job 531241；細節見 `REPORT-nas.md` §9）**：上限 300 s、預算 950 MiB（公式最多低估 7.9%），remat 時間用樹莓派上 Rockmate 的實測倍率。
+- **5 min 的 NAS（2026-12-16，Nano5 job 531241；細節見 `REPORT-nas.md` §6）**：上限 300 s、預算 950 MiB（公式最多低估 7.9%），remat 時間用樹莓派上 Rockmate 的實測倍率。
   - **時間不再是限制，記憶體才是**：1,638 個候選 0 個超時；可行的 93% 要靠 Rockmate 才放得進。
   - 選出 **small、embed 320、14 層、ℓ = 6、Rockmate 重算 6 個 block**：代理 76.4%（最高），估計 218 s、912 MiB。
   - 代理會高估 NAS 選出的候選，還不能說贏過 Remat-only（S-l6 + Rockmate 84.3%）；要跑第二階段和 3 seeds。
@@ -602,7 +602,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 
 | 項目 | 決定 | 說明 |
 |---|---|---|
-| 模型 | **nas-p12-l10**（81.4%、估計 43 s、785 MiB） | 和報告主結果一致。**備案 nas-p2-l11**（80.3%、約 23 s、639 MiB）：樹莓派實測 nas-p12-l10 超過約 55 s 或 1 GiB 就換，模型檔已匯出 |
+| 模型 | **nas-p12-l10**（81.4%、估計 43 s、776 MiB） | 和報告主結果一致。**備案 nas-p2-l11**（80.3%、約 23 s、639 MiB）：樹莓派實測 nas-p12-l10 超過約 55 s 或 1 GiB 就換，模型檔已匯出 |
 | 硬體 | 樹莓派 4（8 GB），學習程式在 `MemoryMax=1G`、禁用 swap 的 cgroup 裡跑 | 超過 1 GiB 會被系統終止；畫面上的記憶體直接讀 cgroup |
 | 顯示 | **筆電連到樹莓派顯示**網頁介面；樹莓派不開瀏覽器 | CPU 全給學習。用網路線直連、樹莓派關 Wi-Fi，台上說明「計算在樹莓派上，筆電只負責顯示」 |
 | 輸入 | **只用 CORe50 重播**（20 fps），不接攝像頭 | 和提案（p.16）、報告數字一致，可重現 |
@@ -639,7 +639,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 - 樹莓派端訓練迴圈：端到端跑通 latent replay + remat
 - 成本模型驗收：沒用來校正的約 20 個子網路，記憶體和時間誤差 ≤ 15%，報告 Kendall τ
 - `test_cpu.py` 的峰值測試改用 mallinfo2
-- 查證 `REPORT.md` §9 引用的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）
+- 查證 `REPORT.md` §8 提到的論文（FBNet、ProxylessNAS、OFA、HAT、HW-NAS-Bench、nn-Meter）
 - 可選：DeiT-S / -B 的 Frozen / Plastic 切法、AutoFormer 在 128×128 的 ImageNet 準確率、CIFAR-100 重現 base paper
 
 **最後驗收**：cgroup 1 GB 下跑得動、Learn mode 一次 ≤ 1 分鐘、比固定 backbone 最佳者準、比 SLDA 的差距 > 2σ。
@@ -650,7 +650,7 @@ Pareto 前緣 14 個 + fitness 前 3 名，跑完整 NICv2-391，和 11 個驗�
 
 ## 11. 圖表索引
 
-圖都在 `figures/`（SVG + PNG，英文，論文用）。
+圖都在 Google Drive 的 `EAI/EAI_figures` 資料夾（SVG + PNG，英文，論文用），不放 repo。要重畫就在本機跑下表的腳本，輸出到 `figures/`（已列入 `.gitignore`），再上傳到 Drive。
 
 | 圖 | 檔案 | 內容 | 重畫 |
 |---|---|---|---|

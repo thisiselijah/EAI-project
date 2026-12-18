@@ -268,7 +268,7 @@ DEFAULT_LUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 
 class BlockLUT:
     """
-    樹莓派 4 上量的 block 時間查找表（`utils/perf.py`，REPORT.md §10）。
+    樹莓派 4 上量的 block 時間查找表（`utils/perf.py`，REPORT.md §5）。
       block       (embed, mlp, heads) → 訓練一步（前向 + 反向）、SGD、凍結段前向（batch fwd_batch）
       patch_embed embed → 前向（batch fwd_batch）
       head        embed → 訓練一步、SGD
@@ -309,17 +309,17 @@ class AnalyticCost:
 
     記憶體 = runtime + 凍結段權重 + 可訓練段（參數、梯度、momentum）+ replay buffer + Learn mode 資料
              + 訓練步峰值（activation + backward 暫存）+ glibc fragmentation（a + b × 訓練步峰值）
-      activation 係數在 Mac 上量 63 種 block 擬合；fragmentation 用 REPORT.md §7–8 的 Pi 實測擬合。
+      activation 係數在 Mac 上量 63 種 block 擬合；fragmentation 用 REPORT.md §6 的 Pi 實測擬合。
       和 Pi 實測比：整個 process 的 RSS 誤差 +1.3–3.1%（AutoFormer-S，ℓ = 11 / 9 / 6，k = 0 / 1）。
     時間   = 查找表（lut，預設 DEFAULT_LUT）：
                T_train = Σ 可訓練 block（訓練一步 + SGD）+ 分類頭（訓練一步 + SGD）
                凍結段每張 = （patch embedding + Σ 第 1..ℓ 個 block 的前向）÷ 表裡的前向 batch（60）
-             和樹莓派直接量的比（AutoFormer-S，REPORT.md §10）：每步 +2–3%、凍結段 −5–7%。
+             和樹莓派直接量的比（AutoFormer-S，REPORT.md §5）：每步 +2–3%、凍結段 −5–7%。
              查不到（block 不在表裡、batch 和表不同、lut=None）就退回 FLOPs ÷ 有效 GFLOPS（約 20，
              用 S ℓ=11 一個點推的；對 S 準，對 tiny 低估約 2 倍）。
     remat  = 可訓練段前 k 個 block 做 checkpoint，取最小的 k 讓記憶體壓進預算；
              時間 × (1 + recompute_overhead × 這 k 個 block 占可訓練段時間的比例)
-             （checkpoint 全部 block 約 1.15 倍，REPORT.md §6）。
+             （checkpoint 全部 block 約 1.15 倍）。
              remat_time="rockmate"：能不能壓進預算仍用上面的 checkpoint 記憶體估計（和 Pi 上 Rockmate 實測的
              VmHWM 差 < 5 MiB），時間改成「不 remat 的 T_train × Pi 上 Rockmate 實測倍率」
              （output/learn_rockmate/ratio_l{6,9}.json：ℓ 6 ×1.315、ℓ 9 ×1.229，其他 ℓ 線性內插／外插，最小 1）。

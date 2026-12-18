@@ -12,7 +12,7 @@ pi_learn.py：在樹莓派上實測匯出子網路的 Learn mode（學一個新�
   4. 讀 VmHWM（整個 process 的峰值 RSS）和 cgroup 的 memory.peak、溫度、時脈、throttled
 
 --cgroup 1G：每個子 process 包在自己的 `systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0` 裡
-（REPORT.md §8 的做法，不用 sudo），超過就 OOM，memory.peak 是這個子網路自己的峰值。
+（REPORT.md §1 的做法，不用 sudo），超過就 OOM，memory.peak 是這個子網路自己的峰值。
 
 估計值：匯出檔記錄了 supernet、cut、sample_config，用 src.nas.AnalyticCost（樹莓派 block 查找表 + 記憶體公式）
 算 NAS 用的 T_learn 和記憶體；舊的匯出檔沒有這些資訊時，從 config 推 supernet，切點用 --cut。

@@ -26,7 +26,7 @@ memory.py：Learn mode 的記憶體公式（TODO 近期工作第 9 項），取�
 驗證：
   - Mac 的 malloc 量測和 Pi 的 mallinfo2 差 +1.5–2.2%（AutoFormer-S，ℓ = 11 / 9 / 6，k = 0 / 1），
     所以訓練步峰值可以在 Mac 上驗證：`--validate` 隨機抽 genome 比較公式和實測。
-  - 整個 process 的 RSS 只能在 Pi 上量：REPORT.md §7–8 的 5 個點擬合 fragmentation；
+  - 整個 process 的 RSS 只能在 Pi 上量：REPORT.md 附錄 A 的點擬合 fragmentation；
     `--calibrate` 在 Pi 上量更多子網路（每個在獨立的 process 裡，讀 VmHWM），之後用 `--fit-pi` 重新擬合。
 
 用法（在 EAI-project 根目錄）：
@@ -65,7 +65,7 @@ SAVED_COEF = (4.118, 2.984, 2.0, 3.03)
 TRANSIENT_COEF = (0.0, 0.0, 1.408, 0.0)
 HEAD_COEF = 2.0  # norm + pooling + head 存的 activation，約 2 份 (B, N, D)
 
-# REPORT.md §7–8（Pi 4，AutoFormer-S，batch 128，buffer 1500）：(ℓ, k, runtime, 訓練步峰值, 整個 process 最高 RSS)，MiB
+# REPORT.md 附錄 A（Pi 4，AutoFormer-S，batch 128，buffer 1500）：(ℓ, k, runtime, 訓練步峰值, 整個 process 最高 RSS)，MiB
 PI_POINTS = [
     (11, 0, 212.0, 496.7, 1163.8),
     (9, 0, 212.0, 964.8, 1731.7),
@@ -115,7 +115,7 @@ class MemoryModel:
     img_size: int = 128
     runtime_bytes: int = 211 * MiB  # 樹莓派 `--calibrate`（2026-12-12）28 個點都是 211 MiB
     # `--fit-pi` 用樹莓派 `--calibrate` 的 28 個點擬合（2026-12-12，batch 64、FP16 buffer、不合併）：
-    # 整個 process 峰值 RSS 平均誤差 2.9%，最大低估 7.9%（REPORT.md §11）。舊值 130.3 MiB + 0.123 × 峰值
+    # 整個 process 峰值 RSS 平均誤差 2.9%，最大低估 7.9%（REPORT.md §6）。舊值 130.3 MiB + 0.123 × 峰值
     # 是 batch 128 時代的 5 個點。
     frag_a: float = 108.7 * MiB
     frag_b: float = 0.357
@@ -302,7 +302,7 @@ def validate(n_random=12, seed=0, batch=128, log=print):
 
 
 def pi_check(model: Optional[MemoryModel] = None, log=print):
-    """公式 vs REPORT.md §7–8 的 Pi 實測（訓練步峰值和整個 process 的 RSS；當時是 batch 128、FP32 buffer）"""
+    """公式 vs REPORT.md 附錄 A 的 Pi 實測（訓練步峰值和整個 process 的 RSS；當時是 batch 128、FP32 buffer）"""
     from src.nas import OFFICIAL, Genome
 
     m = model or legacy_model()
