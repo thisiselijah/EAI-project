@@ -108,6 +108,7 @@ uv run python autoformer_cl/export_subnet.py --nas output/nas/<時間>.json --ra
 | `utils/` | 共用工具：子網路切分（`subnet_split`）、量測（`perf`）、記憶體公式（`memory`）、remat（`remat`）、NAS（`nas`）。用 `python -m utils.<模組>` 執行 |
 | `Cream/` | 子模組：microsoft/Cream，使用其中的 `AutoFormer/`（ViT supernet 與 NAS） |
 | `rockmate/` | 子模組：Rockmate，自動 rematerialization 工具（CPU 版，remat 主線，對齊 base paper；patch 在 `patches/rockmate-cpu.patch`） |
+| `EAI-demo/` | 子模組：現場 demo（網頁 client 和樹莓派端 server）。開發時在 `~/EAI-demo` 改，和 EAI-project 並排 |
 
 ## 簡介
 ### Rockmate 是在做什麼
