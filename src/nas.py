@@ -170,7 +170,7 @@ def official_genomes(cuts: Sequence[int] = CUTS) -> List[Genome]:
 
 @dataclass(frozen=True)
 class LearnMode:
-    """Learn mode 學一個新物件的設定（TODO.md 的「Learn mode」）"""
+    """Learn mode 學一個新物件的設定（HANDOUT.md §4.4）"""
 
     frames: int = 300  # 一個新物件的影格數（NICv2 每批約 300 張）
     keep: float = 0.2  # 時間降採樣只留 20%
