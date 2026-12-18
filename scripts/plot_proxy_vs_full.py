@@ -32,15 +32,15 @@ ROWS = [
     ("rand0-T-l11", "T", "random", 60.5, 76.7, 15.4, 549), ("rand1-S-l11", "S", "random", 63.7, 80.8, 29.8, 720),
     # NAS trial (Acc/T fitness, cuts 6/9/11, placeholder time model)
     ("trial-p0", "T", "trial", 65.9, 78.1, 11.0, None), ("trial-p1", "T", "trial", 69.9, 78.4, 28.0, None),
-    # official search (accuracy fitness, cuts 6-12, Pi LUT); nas-p1 is the official T-l11 itself and is left out
-    ("nas-p0", "T", "nas", 61.9, 78.4, 11.4, 512), ("nas-p2", "S", "nas", 64.1, 80.6, 22.9, 639),
-    ("nas-p3", "T", "nas", 64.5, 77.1, 20.3, 597), ("nas-p4", "T", "nas", 65.0, 78.4, 21.3, 598),
-    ("nas-p5", "S", "nas", 66.6, 79.5, 24.7, 649), ("nas-p6", "S", "nas", 67.0, 79.4, 26.2, 662),
-    ("nas-p7", "S", "nas", 67.4, 80.1, 27.2, 675), ("nas-p8", "T", "nas", 67.5, 78.6, 25.9, 635),
-    ("nas-p9", "S", "nas", 70.8, 81.1, 39.7, 757), ("nas-p10", "S", "nas", 72.7, 81.0, 41.5, 768),
-    ("nas-p11", "S", "nas", 73.2, 80.8, 42.9, 776), ("nas-p12", "S", "nas", 73.9, 81.9, 43.0, 776),
-    ("nas-p13", "S", "nas", 75.1, 81.9, 44.4, 785), ("nas-t0", "S", "nas", 75.0, 81.6, 44.4, 784),
-    ("nas-t1", "S", "nas", 75.0, 81.7, 44.5, 786), ("nas-t2", "S", "nas", 74.9, 81.6, 44.4, 785),
+    # official search (accuracy fitness, cuts 6-12, Pi LUT); nas-p1-l11 is the official T-l11 itself and is left out
+    ("nas-p0-l11", "T", "nas", 61.9, 78.4, 11.4, 512), ("nas-p2-l11", "S", "nas", 64.1, 80.6, 22.9, 639),
+    ("nas-p3-l10", "T", "nas", 64.5, 77.1, 20.3, 597), ("nas-p4-l10", "T", "nas", 65.0, 78.4, 21.3, 598),
+    ("nas-p5-l11", "S", "nas", 66.6, 79.5, 24.7, 649), ("nas-p6-l11", "S", "nas", 67.0, 79.4, 26.2, 662),
+    ("nas-p7-l11", "S", "nas", 67.4, 80.1, 27.2, 675), ("nas-p8-l10", "T", "nas", 67.5, 78.6, 25.9, 635),
+    ("nas-p9-l10", "S", "nas", 70.8, 81.1, 39.7, 757), ("nas-p10-l10", "S", "nas", 72.7, 81.0, 41.5, 768),
+    ("nas-p11-l10", "S", "nas", 73.2, 80.8, 42.9, 776), ("nas-p12-l10", "S", "nas", 73.9, 81.9, 43.0, 776),
+    ("nas-p13-l10", "S", "nas", 75.1, 81.9, 44.4, 785), ("nas-t0-l10", "S", "nas", 75.0, 81.6, 44.4, 784),
+    ("nas-t1-l10", "S", "nas", 75.0, 81.7, 44.5, 786), ("nas-t2-l10", "S", "nas", 74.9, 81.6, 44.4, 785),
 ]
 TAU, RHO = 0.75, 0.90  # Kendall τ-b / Spearman ρ on the 11 validation subnets (validate_proxy.py)
 T_LIMIT = 60.0
@@ -203,11 +203,12 @@ LABEL_C = {
     "B-l6": (-9, -9, "end"), "B-l9": (-9, -9, "end"), "B-l11": (-9, -9, "end"),
     "rand1-S-l11": (6, 22, "start"),
 }
-FRONT_NAME = {"nas-p0": "T e192 ℓ11", "nas-p2": "S e320 ℓ11", "nas-p12": "S e320 ℓ10"}
+FRONT_POS = {"nas-p0-l11": (8, 30, "start")}  # below the point, so the label stays inside the frame
+FRONT_NAME = {"nas-p0-l11": "nas-p0-l11  T e192", "nas-p2-l11": "nas-p2-l11  S e320", "nas-p12-l10": "nas-p12-l10  S e320"}
 
 # full final accuracy (%) for seeds 0 / 1 / 2 (src.seeds)
 SEEDS = {
-    "nas-p0": (78.39, 76.92, 77.90), "nas-p2": (80.57, 80.35, 80.21), "nas-p12": (81.86, 81.46, 81.77),
+    "nas-p0-l11": (78.39, 76.92, 77.90), "nas-p2-l11": (80.57, 80.35, 80.21), "nas-p12-l10": (81.86, 81.46, 81.77),
     "T-l11": (77.10, 77.06, 76.79), "rand1-S-l11": (80.79, 81.55, 79.28),
 }
 
@@ -243,7 +244,8 @@ def fig_time(rows):
             dx, dy, anc = LABEL_C[name]
             out.append(text(x + dx, y + dy, name, 11.5, INK, anc))
         elif name in FRONT_NAME and not r_not_front(name, nas_front):
-            out.append(text(x - 10, y - 9, FRONT_NAME[name], 11.5, INK, "end", "600"))
+            dx, dy, anc = FRONT_POS.get(name, (-10, -9, "end"))
+            out.append(text(x + dx, y + dy, FRONT_NAME[name], 11.5, INK, anc, "600"))
     out += legend(fr.sx(70), fr.sy(79.3), [
         ("official", COLOR["T"], SUPERNET["T"]), ("official", COLOR["S"], SUPERNET["S"]),
         ("official", COLOR["B"], SUPERNET["B"]), ("random", INK2, "random subnet"),

@@ -88,9 +88,9 @@
 <text x="458.5" y="123.1" font-size="11.5" fill="#191919" text-anchor="end">B-l9</text>
 <text x="405.1" y="140.4" font-size="11.5" fill="#191919" text-anchor="end">B-l11</text>
 <text x="223.4" y="288.9" font-size="11.5" fill="#191919" text-anchor="start">rand1-S-l11</text>
-<text x="96.8" y="340.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">T e192 ℓ11</text>
-<text x="177.1" y="264.8" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ11</text>
-<text x="249.6" y="219.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">S e320 ℓ10</text>
+<text x="114.8" y="379.9" font-size="11.5" fill="#191919" text-anchor="start" font-weight="600">nas-p0-l11  T e192</text>
+<text x="177.1" y="264.8" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">nas-p2-l11  S e320</text>
+<text x="249.6" y="219.9" font-size="11.5" fill="#191919" text-anchor="end" font-weight="600">nas-p12-l10  S e320</text>
 <rect x="315.68028426629144" y="318.77142857142866" width="172" height="150" fill="#ffffff" stroke="#e6e6e6"/>
 <circle cx="330.68028426629144" cy="334.77142857142866" r="5.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
 <text x="347.7" y="338.8" font-size="12" fill="#191919" text-anchor="start">AutoFormer-T</text>

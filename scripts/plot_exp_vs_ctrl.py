@@ -35,7 +35,7 @@ BY_NAME = {r[0]: r for r in ROWS}
 
 # full test set, seeds 0 / 1 / 2 (Nano5 job 531400)
 SEEDS_FULL = {
-    "nas-p0": (77.36, 76.03, 77.63), "nas-p2": (80.41, 80.26, 80.09), "nas-p12": (81.54, 81.55, 81.15),
+    "nas-p0-l11": (77.36, 76.03, 77.63), "nas-p2-l11": (80.41, 80.26, 80.09), "nas-p12-l10": (81.54, 81.55, 81.15),
     "T-l11": (76.37, 76.69, 76.86), "rand1-S-l11": (80.65, 80.81, 79.10),
 }
 SLDA_S = 77.6  # SLDA on the whole frozen official S, full test set (deterministic, same for every seed)
@@ -143,9 +143,9 @@ def legend_row(x, y, entries, gap=18):
 
 # ---------------------------------------------------------------- fig d
 FIG_D = [  # (name, label, supernet, kind, group)
-    ("nas-p12", "nas-p12  S e320 ℓ10", "S", "nas", "exp"),
-    ("nas-p2", "nas-p2  S e320 ℓ11", "S", "nas", "exp"),
-    ("nas-p0", "nas-p0  T e192 ℓ11", "T", "nas", "exp"),
+    ("nas-p12-l10", "nas-p12-l10  S e320", "S", "nas", "exp"),
+    ("nas-p2-l11", "nas-p2-l11  S e320", "S", "nas", "exp"),
+    ("nas-p0-l11", "nas-p0-l11  T e192", "T", "nas", "exp"),
     ("rand1-S-l11", "rand1-S-l11  random S", "S", "random", "ctrl"),
     ("T-l11", "T-l11  official T", "T", "official", "ctrl"),
 ]
@@ -189,8 +189,8 @@ def fig_accuracy():
 
 
 # ---------------------------------------------------------------- fig e
-FIG_E = [("nas-p12", "T-l11"), ("nas-p2", "T-l11"), ("nas-p0", "T-l11"), ("rand1-S-l11", "T-l11"),
-         ("nas-p12", "rand1-S-l11"), ("nas-p2", "rand1-S-l11")]
+FIG_E = [("nas-p12-l10", "T-l11"), ("nas-p2-l11", "T-l11"), ("nas-p0-l11", "T-l11"), ("rand1-S-l11", "T-l11"),
+         ("nas-p12-l10", "rand1-S-l11"), ("nas-p2-l11", "rand1-S-l11")]
 
 
 def fig_paired():
@@ -227,7 +227,7 @@ def fig_paired():
 
 
 # ---------------------------------------------------------------- fig f
-NAS_FRONT = ["nas-p0", "nas-p2", "nas-p12"]
+NAS_FRONT = ["nas-p0-l11", "nas-p2-l11", "nas-p12-l10"]
 
 
 def feasible(r):
@@ -253,10 +253,13 @@ def fig_fixed_backbone():
         out.append(text(cv.sx(6) + 10, cv.sy(pts[0][4]) + dy, SUPERNET[sn], 11.5, INK, weight="600"))
     for n in NAS_FRONT:
         r = BY_NAME[n]
-        cut = 10 if n == "nas-p12" else 11
+        cut = 10 if n == "nas-p12-l10" else 11
         x, y = cv.sx(cut + 0.12), cv.sy(statistics.mean(SEEDS[n]))
         out.append(marker("nas", x, y, COLOR[r[1]]))
-        out.append(text(x + 11, y + 4, f"{n} {statistics.mean(SEEDS[n]):.1f}", 11.5, INK, weight="600"))
+        if n == "nas-p12-l10":   # left of the point, so the label stays inside the frame
+            out.append(text(x - 13, y + 24, f"{n} {statistics.mean(SEEDS[n]):.1f}", 11.5, INK, "end", weight="600"))
+        else:
+            out.append(text(x + 11, y + 4, f"{n} {statistics.mean(SEEDS[n]):.1f}", 11.5, INK, weight="600"))
     best = BY_NAME["T-l11"]
     out.append(text(cv.sx(11) + 11, cv.sy(best[4]) + 16, "best feasible official", 11, INK2))
     out.append(cv.frame())

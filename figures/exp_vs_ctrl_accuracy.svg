@@ -44,7 +44,7 @@
 <circle cx="398.5" cy="80.0" r="3" fill="#f47230" fill-opacity="0.45" stroke="none"/>
 <circle cx="385.8" cy="80.0" r="3" fill="#f47230" fill-opacity="0.45" stroke="none"/>
 <polygon points="394.15777777777805,72.5 401.65777777777805,80 394.15777777777805,87.5 386.65777777777805,80" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<text x="180.0" y="84.0" font-size="12" fill="#191919" text-anchor="end">nas-p12  S e320 ℓ10</text>
+<text x="180.0" y="84.0" font-size="12" fill="#191919" text-anchor="end">nas-p12-l10  S e320</text>
 <text x="580.0" y="78.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">81.4 ± 0.2</text>
 <text x="580.0" y="93.0" font-size="11" fill="#5c5c5c" text-anchor="start">T_learn 43 s</text>
 <line x1="352.0" y1="134" x2="362.2" y2="134" stroke="#f47230" stroke-width="2"/>
@@ -52,7 +52,7 @@
 <circle cx="357.4" cy="134.0" r="3" fill="#f47230" fill-opacity="0.45" stroke="none"/>
 <circle cx="352.0" cy="134.0" r="3" fill="#f47230" fill-opacity="0.45" stroke="none"/>
 <polygon points="357.23111111111103,126.5 364.73111111111103,134 357.23111111111103,141.5 349.73111111111103,134" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/>
-<text x="180.0" y="138.0" font-size="12" fill="#191919" text-anchor="end">nas-p2  S e320 ℓ11</text>
+<text x="180.0" y="138.0" font-size="12" fill="#191919" text-anchor="end">nas-p2-l11  S e320</text>
 <text x="580.0" y="132.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">80.3 ± 0.2</text>
 <text x="580.0" y="147.0" font-size="11" fill="#5c5c5c" text-anchor="start">T_learn 23 s</text>
 <line x1="222.8" y1="188" x2="273.7" y2="188" stroke="#257de0" stroke-width="2"/>
@@ -60,7 +60,7 @@
 <circle cx="222.8" cy="188.0" r="3" fill="#257de0" fill-opacity="0.45" stroke="none"/>
 <circle cx="273.7" cy="188.0" r="3" fill="#257de0" fill-opacity="0.45" stroke="none"/>
 <polygon points="253.8788888888887,180.5 261.3788888888887,188 253.8788888888887,195.5 246.3788888888887,188" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/>
-<text x="180.0" y="192.0" font-size="12" fill="#191919" text-anchor="end">nas-p0  T e192 ℓ11</text>
+<text x="180.0" y="192.0" font-size="12" fill="#191919" text-anchor="end">nas-p0-l11  T e192</text>
 <text x="580.0" y="186.0" font-size="12" fill="#191919" text-anchor="start" font-weight="600">77.0 ± 0.9</text>
 <text x="580.0" y="201.0" font-size="11" fill="#5c5c5c" text-anchor="start">T_learn 11 s</text>
 <line x1="320.5" y1="256" x2="375.0" y2="256" stroke="#f47230" stroke-width="2"/>
