@@ -2,7 +2,7 @@
 
 最後更新 2026-12-18　量測：teenSpirit（分支 `feature/training-on-pi`）
 
-所有數字都是樹莓派 4 上的實測。這份只放量測設定、數字和結論；NAS 和準確率見 `REPORT-nas.md`，整理過的版本見 `HANDOUT.md` §5。
+所有數字都是樹莓派 4 上的實測。這份只放量測設定、數字和結論；NAS 和準確率見 `REPORT-nas.md`，整理過的版本見 `docs/handout.md` §5。
 
 ## 1. 設定
 

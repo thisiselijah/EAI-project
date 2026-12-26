@@ -2,7 +2,7 @@
 依 splits/core50/ 的清單，把 CORe50（128×128）影像分成 train/ 和 test/ 資料夾，方便不用 src.core50 的人直接拿來用。
 
 切法（官方，NICv2-391 run 0）：session 1 2 4 5 6 8 9 11 訓練（119,894 張）、session 3 7 10 測試（44,972 張）；
-test_reduced/ 是官方精簡測試集（2,249 張，測試集的子集）。說明見 DATASET.md。
+test_reduced/ 是官方精簡測試集（2,249 張，測試集的子集）。說明見 docs/dataset.md。
 
 先下載官方影像並解壓縮（約 5.5 GB，CC BY 4.0，要引用 Lomonaco & Maltoni, CoRL 2017）：
   mkdir -p data/core50 && cd data/core50

@@ -1,5 +1,5 @@
 """
-Paper figures for the proxy and the NAS results (REPORT-nas.md §5, §11), SVG with the stdlib only.
+Paper figures for the proxy and the NAS results (REPORT-nas.md §3, §4), SVG with the stdlib only.
 
   fig a  figures/proxy_validation.svg      11 validation subnets: proxy vs full NICv2-391 accuracy, τ / ρ, linear fit
   fig b  figures/proxy_selection_bias.svg  NAS-selected subnets fall below that fit (selection bias)

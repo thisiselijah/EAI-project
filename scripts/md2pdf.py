@@ -1,11 +1,11 @@
 """
-把專案裡的 Markdown（HANDOUT.md 等）轉成 PDF：Markdown → HTML（內建的小轉換器，不用裝套件）→ Chrome 無頭模式列印。
+把專案裡的 Markdown（docs/handout.md 等）轉成 PDF：Markdown → HTML（內建的小轉換器，不用裝套件）→ Chrome 無頭模式列印。
 
 支援這個專案用到的語法：標題、表格、項目清單（可巢狀）、編號清單、程式碼區塊、粗體、行內程式碼、連結、圖片、分隔線、引用。
 
-  python3 scripts/md2pdf.py HANDOUT.md                 # 輸出 HANDOUT.pdf
-  python3 scripts/md2pdf.py DATASET.md -o out.pdf
-  python3 scripts/md2pdf.py HANDOUT.md --html          # 只輸出 HTML（除錯用）
+  python3 scripts/md2pdf.py docs/handout.md           # 輸出 docs/handout.pdf
+  python3 scripts/md2pdf.py docs/dataset.md -o out.pdf
+  python3 scripts/md2pdf.py docs/handout.md --html    # 只輸出 HTML（除錯用）
 """
 
 from __future__ import annotations

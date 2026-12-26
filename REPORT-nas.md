@@ -2,7 +2,7 @@
 
 最後更新 2026-12-18　分支：`feature/nas-search`
 
-這份只放實驗設定、最終數字和結論。設定理由、提案對照、demo 和待辦見 `HANDOUT.md`；測試集切法見 `DATASET.md`；樹莓派和 Rockmate 的量測見 `REPORT.md`（teenSpirit）。圖放在 Google Drive 的 `EAI/EAI_figures`，不放 repo（重畫用 `scripts/plot_*.py`）。
+這份只放實驗設定、最終數字和結論。設定理由、提案對照、demo 和待辦見 `docs/handout.md`；測試集切法見 `docs/dataset.md`；樹莓派和 Rockmate 的量測見 `REPORT.md`（teenSpirit）。圖放在 Google Drive 的 `EAI/EAI_figures`，不放 repo（重畫用 `scripts/plot_*.py`）。
 
 ## 1. 設定
 
@@ -46,7 +46,7 @@
 - **比隨機的 small 只高 1.2 pp（p = 0.10）**：提升主要來自大方向的選擇（small supernet、embed 320、切點 10 / 11），逐層 MLP / heads 的微調貢獻小。
 - **只有 small 贏 SLDA**：tiny（nas-p0-l11、T-l11）在 60 s 內輸給凍結的 S + SLDA。
 - **遺忘**：SLDA 只忘 4.2%，replay 9–11%；replay 學得多、也忘得多。
-- 和精簡測試集比，所有數字降 0.1–0.7 pp，排名只在雜訊內互換，所以不另切驗證集（`DATASET.md` §7）。
+- 和精簡測試集比，所有數字降 0.1–0.7 pp，排名只在雜訊內互換，所以不另切驗證集（`docs/dataset.md` §7）。
 
 > **圖 d：實驗組 vs 對照組**（`exp_vs_ctrl_accuracy.png`，Google Drive `EAI/EAI_figures`）。點是 3 個 seed 平均，淡色小點是各 seed。虛線是參考：SLDA-S；S-l6 / B-l6 不受 60 s、1 GiB 限制（精簡測試集、1 個 seed）。
 
@@ -152,7 +152,7 @@ batch 64 + FP16 + 不合併讓 S 放進 1 GiB 的記憶體估計（MiB；k = 要
 - **只有 run 0、3 個 seed**；論點 2、4 的對照多數只有 1 個 seed、精簡測試集。
 - **MPS 數值問題**：PyTorch 2.7.1 在 MPS 上，LayerNorm 輸入不需要梯度時，weight / bias 的梯度是錯的。latent replay 正好會遇到，所以所有正式數字都在 Nano5（CUDA）上跑。
 
-**還要補的數據**：樹莓派實測（nas-p12-l10、nas-p2-l11、T-l11）；naive 3 seeds；5 分鐘 NAS 第二階段 + 3 seeds 和 S-l6 + Rockmate 3 seeds；官方 × ℓ 7–12；多抽幾個隨機 small 子網路。清單見 `HANDOUT.md` §10.2。
+**還要補的數據**：樹莓派實測（nas-p12-l10、nas-p2-l11、T-l11）；naive 3 seeds；5 分鐘 NAS 第二階段 + 3 seeds 和 S-l6 + Rockmate 3 seeds；官方 × ℓ 7–12；多抽幾個隨機 small 子網路。清單見 `docs/handout.md` §10.2。
 
 ## 9. 結論
 

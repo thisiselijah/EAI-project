@@ -1,6 +1,6 @@
 # CORe50 訓練 / 測試清單（NICv2-391 run 0）
 
-影像本身（約 5.8 GB）不放 GitHub；這裡只放切分清單。說明見 [`DATASET.md`](../../DATASET.md)。
+影像本身（約 5.8 GB）不放 GitHub；這裡只放切分清單。說明見 [`docs/dataset.md`](../../docs/dataset.md)。
 
 | 檔案 | 張數 | 內容 |
 |---|---|---|
