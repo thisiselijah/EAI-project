@@ -6,11 +6,14 @@
 
 | 文件 | 內容 |
 |---|---|
-| [REPORT.md](REPORT.md) | 樹莓派上的記憶體與 remat 量測：Rockmate CPU 移植、Learn mode 壓進 1 GB、block 時間查找表、記憶體公式校正 |
-| [REPORT-nas.md](REPORT-nas.md) | NAS：資料、持續學習、代理準確率、記憶體公式 |
+| [REPORT.md](REPORT.md) | 樹莓派上的記憶體與 remat 量測：Rockmate CPU 移植、Learn mode 壓進 1 GB、block 時間查找表、記憶體公式校正、NAS 模型初步實測 |
+| [REPORT-nas.md](REPORT-nas.md) | NAS 結果：完整測試集 3 seeds 主結果、搜尋、代理準確率、論點 2–4 |
+| [docs/handout.md](docs/handout.md)（[PDF](docs/handout.pdf)） | 團隊講義：設計理由、提案對照、demo 設定、待辦清單（§10.2） |
+| [docs/dataset.md](docs/dataset.md) | CORe50 / NICv2-391 的訓練和測試切法、每個實驗用哪份測試集 |
 | [docs/usage.md](docs/usage.md) | 各工具的指令：持續學習、代理準確率、記憶體公式、子網路切分和匯出 |
 | [docs/rockmate.md](docs/rockmate.md) | Rockmate 的運作方式和 CPU 移植 |
 | [docs/papers/](docs/papers/) | base paper（Chen et al., GECCO 2025） |
+| 圖 | 不放 repo，在 Google Drive `EAI/EAI_figures`（重畫：`scripts/plot_*.py`） |
 | [EAI-demo](https://github.com/thisiselijah/EAI-demo) | 現場 demo：網頁 client 和樹莓派端 server |
 
 ## Quick Start
@@ -67,11 +70,12 @@ uv run python -m src.core50 --check   # 檢查檔案、列出 NICv2-391 的統�
 
 | 路徑 | 內容 |
 |---|---|
-| `src/` | 主程式：CORe50 / NICv2 讀取（`core50`）、持續學習（`cl`）、NAS（`nas`）、代理準確率（`proxy`、`validate_proxy`）、在目標裝置直接量的成本模型（`measured_cost`）。用 `python -m src.<模組>` 執行 |
-| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測和 block 時間查找表（`perf`）、記憶體公式（`memory`）、remat（`remat`、`sched_check`）、Learn mode + Rockmate 實測（`learn_rockmate`）、特徵品質檢查（`feature_check`）。用 `python -m utils.<模組>` 執行 |
+| `src/` | 主程式：CORe50 / NICv2 讀取（`core50`）、持續學習（`cl`）、NAS（`nas`）、代理準確率（`proxy`、`validate_proxy`）、完整測試集多 seed 實驗（`seeds`）、在目標裝置直接量的成本模型（`measured_cost`）。用 `python -m src.<模組>` 執行 |
+| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測和 block 時間查找表（`perf`）、記憶體公式（`memory`）、remat（`remat`、`sched_check`）、Learn mode + Rockmate 實測（`learn_rockmate`、樹莓派 cgroup 版 `pi_learn`）、特徵品質檢查（`feature_check`）。用 `python -m utils.<模組>` 執行 |
 | `autoformer_cl/` | 獨立的 ViT 子網路和在 ℓ 切開（`vit_subnet`）、從 supernet 匯出（`export_subnet`） |
 | `patches/` | Rockmate 的 CPU 移植 patch |
-| `scripts/nano5/` | 國網中心 Nano5（Slurm）的腳本 |
+| `scripts/` | 畫圖（`plot_*`）、Markdown 轉 PDF（`md2pdf`）、依清單切 CORe50 資料夾（`make_core50_split`）；`nano5/` 是國網中心 Nano5（Slurm）的腳本 |
+| `splits/core50/` | NICv2-391 run 0 的訓練 / 測試檔案清單（說明見該資料夾的 README） |
 | `output/` | 樹莓派量測結果（block 時間查找表、Rockmate 時間倍率、記憶體校正）；其他輸出不進 git |
 | `weights/` | 權重（不進 git） |
 | `docs/` | 文件和論文 |

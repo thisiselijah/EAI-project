@@ -20,3 +20,6 @@ logs/
 
 # Compiled binary files
 build/
+
+# 圖放 Google Drive（EAI/EAI_figures），不進 repo；scripts/plot_*.py 會在本機重畫到這裡
+figures/
