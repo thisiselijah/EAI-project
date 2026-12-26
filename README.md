@@ -71,7 +71,7 @@ uv run python -m src.core50 --check   # 檢查檔案、列出 NICv2-391 的統�
 | 路徑 | 內容 |
 |---|---|
 | `src/` | 主程式：CORe50 / NICv2 讀取（`core50`）、持續學習（`cl`）、NAS（`nas`）、代理準確率（`proxy`、`validate_proxy`）、完整測試集多 seed 實驗（`seeds`）、在目標裝置直接量的成本模型（`measured_cost`）。用 `python -m src.<模組>` 執行 |
-| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測和 block 時間查找表（`perf`）、記憶體公式（`memory`）、remat（`remat`、`sched_check`）、Learn mode + Rockmate 實測（`learn_rockmate`、樹莓派 cgroup 版 `pi_learn`）、特徵品質檢查（`feature_check`）。用 `python -m utils.<模組>` 執行 |
+| `utils/` | 共用工具：子網路切分（`subnet_split`）、量測和 block 時間查找表（`perf`）、記憶體公式（`memory`）、remat（`remat`、`sched_check`）、Learn mode + Rockmate 實測（`learn_rockmate`、樹莓派 cgroup 版 `pi_learn`）、特徵品質檢查（`feature_check`）、新物件偵測的 AUROC（`novelty`）。用 `python -m utils.<模組>` 執行 |
 | `autoformer_cl/` | 獨立的 ViT 子網路和在 ℓ 切開（`vit_subnet`）、從 supernet 匯出（`export_subnet`） |
 | `patches/` | Rockmate 的 CPU 移植 patch |
 | `scripts/` | 畫圖（`plot_*`）、Markdown 轉 PDF（`md2pdf`）、依清單切 CORe50 資料夾（`make_core50_split`）；`nano5/` 是國網中心 Nano5（Slurm）的腳本 |
